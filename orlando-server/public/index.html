@@ -4127,7 +4127,7 @@ const camera=new THREE.PerspectiveCamera(60,1,.25,400);   /* 가까운 면 .25: 
 const hemi=new THREE.HemisphereLight(0xe4ecf0,0x4d4128,.62);scene.add(hemi);
 const sun=new THREE.DirectionalLight(0xfff0d4,.88);
 sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);
-const sc=sun.shadow.camera;sc.left=-36;sc.right=36;sc.top=36;sc.bottom=-36;sc.near=1;sc.far=140;sun.shadow.bias=-.0008;sun.shadow.normalBias=.06;
+const _shFw=new THREE.Vector3();const sc=sun.shadow.camera;sc.left=-36;sc.right=36;sc.top=36;sc.bottom=-36;sc.near=1;sc.far=140;sun.shadow.bias=-.0008;sun.shadow.normalBias=.06;
 /* 셰이더 미리 굽기 (EW): 세상을 짓는 동안 쉬는 틈마다, 새로 붙은 물체의 재질 셰이더를 그래픽카드에 '굽기 시작'만 시켜 둔다.
    예전에는 다 지은 뒤 첫 화면을 그릴 때 셰이더 100개 가까이를 한꺼번에 구우며 몇 초를 기다렸다. 굽는 일은 그래픽카드 쪽에서 따로 돌아서
    세상 짓기와 겹쳐 끝난다. three는 굽자마자 결과를 물어 기다리므로(getUniforms) 그 물음만 이때는 건너뛰고(ABORT), 실제로 처음 그릴 때 묻는다.
@@ -6914,7 +6914,9 @@ function setFarHidden(obj,far){if(obj.userData._far===far)return;obj.userData._f
 /* 그래픽 단계 (ESC 설정): 낮음 = 그림자 끄기 + 해상도 낮게 + 시야 짧게, 높음 = 해상도 조금 높게 */
 function gfxLv(){return typeof OPT!=='undefined'&&OPT.gfx!=null?OPT.gfx:1;}
 /* 그림자 그림 크기 (2026-11-09): 컴퓨터(보통·높음)는 2048로 그림자 가장자리를 또렷하게. 휴대폰·낮음, 또는 프레임이 계속 낮으면 1024 */
-function shadowRes(){return gfxLv()>=3&&!(typeof Perf!=='undefined'&&Perf.shLow)&&!(typeof coarse==='function'&&coarse())?2048:1024;}   /* 최고(2026-12-23)만 2048: 고른 사람만 */   /* 2026-11-09 원호 "렉이 너무 심해" → 2048(#318)을 되돌려 모두 1024 */
+function shHi(){return gfxLv()>=3&&!(typeof Perf!=='undefined'&&Perf.shLow)&&!(typeof coarse==='function'&&coarse());}
+function shadowRes(){return shHi()?Math.min(3072,renderer.capabilities.maxTextureSize||2048):1024;}   /* 최고: 그림자 상자를 넓히며(shBox) 3072로 — 한 칸 크기는 예전 2048·72m와 같다 */
+function shBox(){return shHi()&&sun.shadow.mapSize.x>=3072?50:36;}   /* 최고(2026-12-23)만 크게: 고른 사람만 */   /* 2026-11-09 원호 "렉이 너무 심해" → 2048(#318)을 되돌려 모두 1024 */
 function applyShadowRes(){const n=shadowRes();if(sun.shadow.mapSize.x===n)return;sun.shadow.mapSize.set(n,n);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}renderer.shadowMap.needsUpdate=true;}
 function applyGfx(){const L=gfxLv();try{applyShadowRes();}catch(e){}try{const on=L>0;if(sun.castShadow!==on){sun.castShadow=on;scene.traverse(o=>{if(o.material){for(const m of Array.isArray(o.material)?o.material:[o.material])m.needsUpdate=true;}});}}catch(e){}
   Perf.dpr=Math.min(Perf.dpr,Perf.maxDpr());if(L>=2)Perf.dpr=Perf.maxDpr();renderer.setPixelRatio(Perf.dpr);POST.aoOff=false;POST.lowN=0;}
@@ -37195,9 +37197,12 @@ function updateWorld(dt){
     SKY.cloud.value+=((z==='htop'?.12:inT?.18:/^w/.test(z)||z==='marcus'||inMh||z==='forest'||z==='plains'||z==='swamp'||z==='ruins'?.3:.5)-SKY.cloud.value)*kk*.5;SKY.glow.value+=((inT?1.8:1)-SKY.glow.value)*kk;}
   voidNestTick(dt,z);   /* 와이번 둥지: 별밤·하늘의 눈·보랏빛·소리 (다른 곳에선 끄기만) */
   {const q=player.position,ty=Math.min(q.y,heightAt(q.x,q.z)+6);   /* 높이 날아도 그림자 상자는 땅 위에 */
+    /* 최고: 상자를 넓히고 보는 쪽으로 밀어 둔다 (뒤쪽은 안 보이니) → 앞쪽 75m쯤까지 그림자가 닿는다 */
+    const H=shBox(),scm=sun.shadow.camera;if(scm.right!==H){scm.left=scm.bottom=-H;scm.right=scm.top=H;scm.far=H>36?190:140;scm.updateProjectionMatrix();}
+    let qx=q.x,qz=q.z;if(H>36){camera.getWorldDirection(_shFw);_shFw.y=0;if(_shFw.lengthSq()>1e-4){_shFw.normalize();qx+=_shFw.x*H*.5;qz+=_shFw.z*H*.5;}}
     /* 그림자 상자를 그림자 그림의 한 칸 단위로만 옮긴다: 걸을 때 땅에 그림자 줄무늬가 흐르듯 움직이지 않게 */
-    const B=_sunBasis,T=72/sun.shadow.mapSize.x,px=q.x*B.x.x+ty*B.x.y+q.z*B.x.z,py=q.x*B.y.x+ty*B.y.y+q.z*B.y.z,dx=Math.round(px/T)*T-px,dy=Math.round(py/T)*T-py;
-    const tx=q.x+B.x.x*dx+B.y.x*dy,tyy=ty+B.x.y*dx+B.y.y*dy,tz=q.z+B.x.z*dx+B.y.z*dy;
+    const B=_sunBasis,T=H*2/sun.shadow.mapSize.x,px=qx*B.x.x+ty*B.x.y+qz*B.x.z,py=qx*B.y.x+ty*B.y.y+qz*B.y.z,dx=Math.round(px/T)*T-px,dy=Math.round(py/T)*T-py;
+    const tx=qx+B.x.x*dx+B.y.x*dy,tyy=ty+B.x.y*dx+B.y.y*dy,tz=qz+B.x.z*dx+B.y.z*dy;
     sun.position.set(tx+30,tyy+60,tz+20);sun.target.position.set(tx,tyy,tz);}
   publishPresence(false);
 }
