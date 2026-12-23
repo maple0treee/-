@@ -6719,11 +6719,13 @@ function* mergeStaticGen(minParts,list){
   for(const f of (window.__doorFlames||[]))keep.add(f);
   for(const c of list||scene.children.slice()){
     if(!c.isGroup||c.parent!==scene||c.userData&&Object.keys(c.userData).length)continue;
-    let n=0;c.traverse(o=>{if(o.isMesh)n++;});if(n>=minParts){flattenStatic(c,keep);yield;}
+    let n=0;c.traverse(o=>{if(o.isMesh)n++;});if(n>=minParts){yield* flattenStaticGen(c,keep);yield;}
   }
 }
 // 움직이지 않는 그룹: 깊이와 상관없이 같은 재질끼리 전부 하나로
-function flattenStatic(root,keep,byShadow){
+/* 2026-12-23: 같은 재질 묶음 하나를 합칠 때마다 쉬어 갈 수 있게 나눴다 (허칠을 뒤에서 지을 때 큰 묶음 하나에 0.19초 멈췄다). flattenStatic은 한 번에 다 하는 껍데기 */
+function flattenStatic(root,keep,byShadow){const it=flattenStaticGen(root,keep,byShadow);while(!it.next().done);}
+function* flattenStaticGen(root,keep,byShadow){
   root.updateMatrixWorld(true);const inv=new THREE.Matrix4().copy(root.matrixWorld).invert();
   const buckets=new Map();
   root.traverse(c=>{
@@ -6739,10 +6741,10 @@ function flattenStatic(root,keep,byShadow){
   for(const B of buckets.values()){const list=B.items;
     if(list.length<2)continue;
     const useCol=B.bake||!!list[0][0].geometry.attributes.color,useUv=!!list[0][0].material.map;
-    let n=0;const parts=list.map(([c,m])=>{const g=(c.geometry.index?c.geometry.toNonIndexed():c.geometry.clone());g.applyMatrix4(m);if(!g.attributes.normal)g.computeVertexNormals();n+=g.attributes.position.count;
+    let n=0,t0=performance.now();const parts=[];for(const [c,m] of list){const g=(c.geometry.index?c.geometry.toNonIndexed():c.geometry.clone());g.applyMatrix4(m);if(!g.attributes.normal)g.computeVertexNormals();n+=g.attributes.position.count;
       if(B.bake){const k=g.attributes.position.count,cc=c.material.color,src=g.attributes.color,a=new Float32Array(k*3);
         for(let i=0;i<k;i++){a[i*3]=cc.r*(src?src.getX(i):1);a[i*3+1]=cc.g*(src?src.getY(i):1);a[i*3+2]=cc.b*(src?src.getZ(i):1);}g.setAttribute('color',new THREE.BufferAttribute(a,3));}
-      return g;});
+      parts.push(g);if(performance.now()-t0>8){yield;t0=performance.now();}}   /* 조각이 많은 묶음은 8ms마다 쉬어 간다 */
     const P=new Float32Array(n*3),N=new Float32Array(n*3),C=useCol?new Float32Array(n*3):null,U=useUv?new Float32Array(n*2):null;
     let o=0;for(const g of parts){const k=g.attributes.position.count;P.set(g.attributes.position.array.subarray(0,k*3),o*3);N.set(g.attributes.normal.array.subarray(0,k*3),o*3);
       if(C&&g.attributes.color)C.set(g.attributes.color.array.subarray(0,k*3),o*3);if(U&&g.attributes.uv)U.set(g.attributes.uv.array.subarray(0,k*2),o*2);o+=k;g.dispose();}
@@ -6750,8 +6752,8 @@ function flattenStatic(root,keep,byShadow){
     if(C)G.setAttribute('color',new THREE.BufferAttribute(C,3));if(U)G.setAttribute('uv',new THREE.BufferAttribute(U,2));G.computeBoundingSphere();
     const c0=list[0][0];let mt0=c0.material;if(B.bake){mt0=mt0.clone();mt0.color.set(0xffffff);mt0.vertexColors=true;mt0.needsUpdate=true;}
     const mm=new THREE.Mesh(G,mt0);mm.castShadow=list.some(q=>q[0].castShadow);mm.receiveShadow=list.some(q=>q[0].receiveShadow);mm.renderOrder=c0.renderOrder;
-    for(const [c] of list)c.parent.remove(c);
-    root.add(mm);
+    for(const [c] of list)if(c.parent)c.parent.remove(c);
+    root.add(mm);yield;
   }
   // 비어 버린 하위 그룹 정리
   const empty=[];root.traverse(c=>{if(c!==root&&c.isGroup&&!c.children.length)empty.push(c);});for(const e of empty)if(e.parent)e.parent.remove(e);
@@ -6790,7 +6792,9 @@ const LightPool={src:[],pool:[],t:0,
   update(dt,p){
     if(!this.pool.length)return;
     this.t-=dt;this.rs=(this.rs||0)-dt;
-    if(this.rs<=0){this.rs=4;scene.traverse(o=>{if(o.isPointLight&&!o.userData.pooled&&!this.src.includes(o)){this.src.push(o);o.visible=false;}});}
+    /* 새로 붙은 점광원: 예전에는 4초마다 세상 전체를 훑었다(수만 개, 매번 목록 전체와 비교) → 붙일 때 CULL이 모아 둔 것만 본다. 값싸서 자주 본다(진짜 점광원이 그려져 셰이더를 다시 굽기 전에 끈다) (2026-12-23) */
+    if(CULL.pl.length&&this.rs<=0){this.rs=.25;const S=this.srcS||(this.srcS=new Set(this.src)),Q=CULL.pl;if(Q.length){const keep=[];
+      for(const e of Q){const o=e[0];if(o.userData.pooled||S.has(o))continue;let r=o;while(r.parent)r=r.parent;if(r===scene){this.src.push(o);S.add(o);o.visible=false;}else if(++e[1]<120)keep.push(e);}CULL.pl=keep;}}
     if(this.t<=0){this.t=.2;
       const v=new THREE.Vector3();
       this.pick=this.src.map(L=>{L.getWorldPosition(v);const d=v.distanceTo(p),r=(L.distance||45)+8;return{L,d,r,score:d/r};}).filter(q=>q.d<q.r&&(!q.L.userData.yr||p.y>=q.L.userData.yr[0]-.6&&p.y<q.L.userData.yr[1])).sort((a,b)=>a.score-b.score).slice(0,this.pool.length);   /* yr: 층마다 나뉜 실내 불빛 (다른 층 불빛은 고르지 않는다) */
@@ -6843,7 +6847,7 @@ const InstChunks={list:[],
    '세상 좌표(수천 m) − 카메라 자리(수천 m)'를 계산하므로, 카메라가 조금만 움직여도 꼭짓점이 1mm 안팎으로 흔들리고
    몇 mm 떨어진 면끼리 앞뒤가 바뀌며 깜빡인다. 메시마다 가운데를 빼서 작은 좌표로 바꾸고 그만큼 mesh.position으로 옮겨 둔다
    (보이는 자리는 그대로, 빼기는 자바스크립트의 64비트 계산에서 끝난다). 움직이는 메시와 여럿이 함께 쓰는 모양은 건드리지 않는다 */
-const Rebase={done:new WeakSet(),watch:[],t:0,_I:new THREE.Matrix4(),_M:new THREE.Matrix4(),
+const Rebase={done:new WeakSet(),watch:[],t:0,it:null,_I:new THREE.Matrix4(),_M:new THREE.Matrix4(),
   /* g.translate와 똑같은 결과를 Vector3 없이 바로 (위치에 더하고, 법선은 three처럼 다시 길이 1로). 첫 로딩에서 수만 개를 옮겨 오래 걸렸다 */
   shift(g,x,y,z){const P=g.attributes.position,N=g.attributes.normal;
     if(P.isInterleavedBufferAttribute||P.itemSize!==3||g.attributes.tangent||(N&&(N.isInterleavedBufferAttribute||N.itemSize!==3))){g.translate(x,y,z);return;}
@@ -6854,8 +6858,10 @@ const Rebase={done:new WeakSet(),watch:[],t:0,_I:new THREE.Matrix4(),_M:new THRE
   /* 첫 로딩: 조금씩 옮기며 쉬어 간다 (한 번에 하면 0.5초 넘게 홈 화면이 멈췄다) */
   async runA(){const it=this.gen();while(!it.next().done)await BOOT.z();},
   *gen(){
-    const use=new Map();scene.traverse(o=>{if(o.isMesh&&o.geometry)use.set(o.geometry,(use.get(o.geometry)||0)+1);});
-    scene.updateMatrixWorld();const c=new THREE.Vector3(),I=this._I,M=this._M,L=[];scene.traverse(o=>{L.push(o);});
+    /* 2026-12-23: 한 번에 세상 전체를 두 번 훑고 행렬을 다시 계산하느라 걸음 하나가 0.1초 넘게 걸렸다 → 훑기·세기·계산 사이에도 쉬어 간다 */
+    const L=[];scene.traverse(o=>{L.push(o);});yield;
+    const use=new Map();for(let i=0;i<L.length;i++){const o=L[i];if(o.isMesh&&o.geometry)use.set(o.geometry,(use.get(o.geometry)||0)+1);if((i&8191)===8191)yield;}
+    scene.updateMatrixWorld();yield;const c=new THREE.Vector3(),I=this._I,M=this._M;
     const step=o=>{
       if(!o.isMesh||o.isSkinnedMesh||this.done.has(o))return;this.done.add(o);
       const g=o.geometry,P=g&&g.attributes&&g.attributes.position;if(!P||P.usage!==THREE.StaticDrawUsage||(g.morphAttributes&&g.morphAttributes.position)||!o.matrixWorld.equals(I))return;
@@ -6870,9 +6876,12 @@ const Rebase={done:new WeakSet(),watch:[],t:0,_I:new THREE.Matrix4(),_M:new THRE
     for(let i=0;i<L.length;i++){step(L[i]);if((i&63)===63)yield;}
   },
   /* 나중에 생긴 메시도 챙기고, 옮긴 뒤 누가 꼭짓점을 세상 좌표로 다시 쓰면(움직이는 것) 되돌린다 */
-  tick(dt){if((this.t+=dt)<3)return;this.t=0;if(HCHL.st&&!HCHL.done||FARB.st&&!FARB.done)return;   /* 허칠을 짓는 중에는 옮기지 않는다 (짓는 코드가 아직 꼭짓점을 고치고 있다) */
+  tick(dt){const busy=HCHL.st&&!HCHL.done||FARB.st&&!FARB.done;   /* 허칠을 짓는 중에는 옮기지 않는다 (짓는 코드가 아직 꼭짓점을 고치고 있다) */
+    /* 3초마다 살피기: 예전에는 한 프레임에 다 해서(세상 전체 훑기) 3초마다 15~40ms씩 끊겼다 → 프레임마다 2ms씩 나눠서 */
+    if(this.it){if(busy){this.it=null;return;}const t0=performance.now();while(performance.now()-t0<2){if(this.it.next().done){this.it=null;break;}}return;}
+    if((this.t+=dt)<3)return;this.t=0;if(busy)return;
     for(let i=this.watch.length-1;i>=0;i--){const w=this.watch[i];if(w.a.version!==w.v){w.o.position.set(0,0,0);w.o.updateMatrix();this.watch.splice(i,1);}}
-    this.run();}
+    this.it=this.gen();}
 };
 // 멀리 있는 몬스터는 그리지 않는다 (visible은 죽음·숨김에 쓰이니 건드리지 않고 '층'으로 끈다)
 function setFarHidden(obj,far){if(obj.userData._far===far)return;obj.userData._far=far;obj.traverse(o=>{if(far)o.layers.set(31);else o.layers.set(0);});}
@@ -7038,7 +7047,7 @@ const POST=(()=>{
    셰이더로 꼭짓점을 멀리 옮기는 재질(ShaderMaterial)과 프레임마다 개체를 옮기는 묶음(DynamicDrawUsage)은 그대로 늘 그린다.
    새로 붙는 물체는 scene.add 를 지켜보다가 몇 프레임 뒤(만든 쪽이 설정을 다 마친 뒤)에 한 번 살핀다 */
 const CULL=(()=>{
-  const C={q:[],h:0,n:0,on:true,f:0};const _s=new THREE.Sphere(),_m=new THREE.Matrix4(),_v=new THREE.Vector3(),_b=new THREE.Box3();
+  const C={q:[],h:0,n:0,on:true,f:0,pl:[]};const _s=new THREE.Sphere(),_m=new THREE.Matrix4(),_v=new THREE.Vector3(),_b=new THREE.Box3();
   /* 묶음 전체를 감싸는 공 (물체 자기 좌표) */
   function ibs(o){const g=o.geometry;if(!g.boundingSphere)g.computeBoundingSphere();const gs=g.boundingSphere,n=o.count;_b.makeEmpty();let rmax=0;
     for(let i=0;i<n;i++){o.getMatrixAt(i,_m);_v.copy(gs.center).applyMatrix4(_m);_b.expandByPoint(_v);const sc=_m.getMaxScaleOnAxis();if(sc*gs.radius>rmax)rmax=sc*gs.radius;}
@@ -7062,7 +7071,7 @@ const CULL=(()=>{
   C.scan=function(root){if(!this.on)return;root.traverse(o=>{if((o.isInstancedMesh||o.isSkinnedMesh)&&!o.frustumCulled)look(o);});};
   /* 새로 붙은 물체: 30프레임 뒤에 살핀다 */
   /* 어디에 붙든(이미 세상에 있는 묶음에 나중에 붙는 주민 몸 등) 붙는 물체를 지켜본다 */
-  const add=THREE.Object3D.prototype.add;THREE.Object3D.prototype.add=function(...a){for(const o of a)if(o&&o.isObject3D&&o._cq!==C.f){o._cq=C.f;C.q.push([o,C.f+30]);}return add.apply(this,a);};
+  const add=THREE.Object3D.prototype.add;THREE.Object3D.prototype.add=function(...a){for(const o of a)if(o&&o.isObject3D){if(o.isPointLight)C.pl.push([o,0]);else if(o.children.length)o.traverse(x=>{if(x.isPointLight)C.pl.push([x,0]);});if(o._cq!==C.f){o._cq=C.f;C.q.push([o,C.f+30]);}}return add.apply(this,a);};
   C.tick=function(){this.f++;const q=this.q;if(this.h>=q.length)return;const t0=performance.now();
     while(this.h<q.length&&q[this.h][1]<=this.f&&performance.now()-t0<3){const o=q[this.h++][0];if(o.parent&&!(o._cull!==undefined&&!o.children.length))this.scan(o);}
     if(this.h>4096&&this.h*2>q.length){q.splice(0,this.h);this.h=0;}};
@@ -28072,7 +28081,7 @@ const HCHL={st:0,done:false,u:0,last:0,cbs:[],t0:0,
       await this.finish(scene.children.filter(c=>!before.has(c)));})();},
   /* 합치기·옮기기도 조금씩 쉬어 가며 (한 번에 하면 게임 안에서 0.5초쯤 멈췄다) */
   async finish(added){const go=async it=>{while(!it.next().done){const p=this.y();if(p)await p;}};
-    try{const b=new THREE.Box3(),v=new THREE.Vector3();await go(mergeStaticGen(3,added.filter(c=>c.isGroup&&!b.setFromObject(c).isEmpty()&&b.getCenter(v).x>=9000)));}catch(e){console.warn('hchl merge',e);}   /* 첫 로딩 끝에 하던 것과 똑같이: 움직이지 않는 묶음은 하나로 합치고, 먼 좌표는 작게 옮긴다 */
+    try{const b=new THREE.Box3(),v=new THREE.Vector3();await go((function*(){const L=[];for(const c of added){if(!c.isGroup)continue;let x=null;c.traverse(o=>{if(x===null&&o.isMesh){const g=o.geometry;if(!g.boundingSphere)g.computeBoundingSphere();o.updateWorldMatrix(true,false);x=v.copy(g.boundingSphere.center).applyMatrix4(o.matrixWorld).x;}});if(x!==null&&x>=9000)L.push(c);yield;}yield* mergeStaticGen(3,L);})());}   /* 묶음마다 첫 조각 자리로 허칠 쪽인지 보며 쉬어 간다 (예전에는 상자를 한꺼번에 재느라 0.14초 멈췄다) */catch(e){console.warn('hchl merge',e);}   /* 첫 로딩 끝에 하던 것과 똑같이: 움직이지 않는 묶음은 하나로 합치고, 먼 좌표는 작게 옮긴다 */
     try{await go(Rebase.gen());}catch(e){}
     this.done=true;
     try{if(typeof MOV_CACHE!=='undefined')for(const k in MOV_CACHE)delete MOV_CACHE[k];if(typeof hechZoneImg==='function')hechZoneImg.K={};}catch(e){}   /* 다 짓기 전에 그린 지도(나무 자리 없음)는 버린다 */
