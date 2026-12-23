@@ -1842,7 +1842,7 @@ make();addEventListener('resize',function(){clearTimeout(tm);tm=ST(make,250);});
       <section class="opts" aria-label="화면">
         <h3>화면</h3>
         <label class="orow"><span>밝기</span><input type="range" id="opBright" min="60" max="150" step="5"><output></output></label>
-        <label class="orow"><span>그래픽</span><select id="opGfx"><option value="0">낮음</option><option value="1">보통</option><option value="2">높음</option></select></label>
+        <label class="orow"><span>그래픽</span><select id="opGfx"><option value="0">낮음</option><option value="1">보통</option><option value="2">높음</option><option value="3">최고</option></select></label>
         <label class="orow"><span>사냥터 미니맵</span><select id="opMini"><option value="zone">사냥터</option><option value="all">마르쿠스 전체</option></select></label>
         <label class="orow chk"><span>FPS 표시</span><input type="checkbox" id="opFps"></label>
       </section>
@@ -6878,10 +6878,10 @@ function setFarHidden(obj,far){if(obj.userData._far===far)return;obj.userData._f
 /* 그래픽 단계 (ESC 설정): 낮음 = 그림자 끄기 + 해상도 낮게 + 시야 짧게, 높음 = 해상도 조금 높게 */
 function gfxLv(){return typeof OPT!=='undefined'&&OPT.gfx!=null?OPT.gfx:1;}
 /* 그림자 그림 크기 (2026-11-09): 컴퓨터(보통·높음)는 2048로 그림자 가장자리를 또렷하게. 휴대폰·낮음, 또는 프레임이 계속 낮으면 1024 */
-function shadowRes(){return 1024;}   /* 2026-11-09 원호 "렉이 너무 심해" → 2048(#318)을 되돌려 모두 1024 */
+function shadowRes(){return gfxLv()>=3&&!(typeof Perf!=='undefined'&&Perf.shLow)&&!(typeof coarse==='function'&&coarse())?2048:1024;}   /* 최고(2026-12-23)만 2048: 고른 사람만 */   /* 2026-11-09 원호 "렉이 너무 심해" → 2048(#318)을 되돌려 모두 1024 */
 function applyShadowRes(){const n=shadowRes();if(sun.shadow.mapSize.x===n)return;sun.shadow.mapSize.set(n,n);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}renderer.shadowMap.needsUpdate=true;}
 function applyGfx(){const L=gfxLv();try{applyShadowRes();}catch(e){}try{const on=L>0;if(sun.castShadow!==on){sun.castShadow=on;scene.traverse(o=>{if(o.material){for(const m of Array.isArray(o.material)?o.material:[o.material])m.needsUpdate=true;}});}}catch(e){}
-  Perf.dpr=Math.min(Perf.dpr,Perf.maxDpr());if(L===2)Perf.dpr=Perf.maxDpr();renderer.setPixelRatio(Perf.dpr);}
+  Perf.dpr=Math.min(Perf.dpr,Perf.maxDpr());if(L>=2)Perf.dpr=Perf.maxDpr();renderer.setPixelRatio(Perf.dpr);POST.aoOff=false;POST.lowN=0;}
 const Perf={acc:0,frames:0,t:0,dpr:1,minDpr:.6,shSkip:1,fc:0,low:0,shLow:false,
   init(){try{applyShadowRes();}catch(e){}if(gfxLv()===0){this.minDpr=.5;try{sun.castShadow=false;}catch(e){}}this.dpr=this.maxDpr();renderer.setPixelRatio(this.dpr);renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
     addEventListener('resize',()=>{const m=this.maxDpr();if(this.dpr>m+.01){this.dpr=m;renderer.setPixelRatio(m);}});},
@@ -6893,13 +6893,169 @@ const Perf={acc:0,frames:0,t:0,dpr:1,minDpr:.6,shSkip:1,fc:0,low:0,shLow:false,
     if(mode==='title'){this.acc=0;this.frames=0;return;}
     this.acc+=dt;this.frames++;
     if(this.acc>=2){const fps=this.frames/this.acc;this.acc=0;this.frames=0;
+      POST.fps(fps);
       if(fps<40){if(this.dpr>this.minDpr+.01){this.dpr=Math.max(this.minDpr,this.dpr-.12);renderer.setPixelRatio(this.dpr);}
         this.low++;if(this.low>=2&&this.shSkip<3)this.shSkip++;else if(this.low>=4&&!this.shLow){this.shLow=true;applyShadowRes();}}
       else{this.low=0;if(fps>57){if(this.shSkip>1)this.shSkip--;else if(this.dpr<this.maxDpr()-.01){this.dpr=Math.min(this.maxDpr(),this.dpr+.08);renderer.setPixelRatio(this.dpr);}}}}
   },
-  maxDpr(){const mob=typeof coarse==='function'&&coarse(),L=gfxLv(),base=Math.min(devicePixelRatio||1,mob?1.25:L===2?2:1.5)*(L===0?.75:1),px=Math.max(1,innerWidth*innerHeight);
-    return Math.max(L===0?.5:this.minDpr,Math.min(base,Math.sqrt((mob?1.3e6:L===2?3.0e6:L===0?1.2e6:2.0e6)/px)));}
+  maxDpr(){const mob=typeof coarse==='function'&&coarse(),L=gfxLv(),base=Math.min(devicePixelRatio||1,mob?1.25:L>=2?2:1.5)*(L===0?.75:1),px=Math.max(1,innerWidth*innerHeight);
+    return Math.max(L===0?.5:this.minDpr,Math.min(base,Math.sqrt((mob?1.3e6:L>=3?3.7e6:L>=2?3.0e6:L===0?1.2e6:2.0e6)/px)));}
 };
+
+/* ---------- 최고 화질 뒤처리 (POST, 2026-12-23) ----------
+   그래픽 '최고'에서만 켠다. 세상을 화면 대신 그림 한 장(rt, 깊이 그림 포함)에 그린 뒤 몇 단계를 더 거쳐 화면에 옮긴다.
+   ① 구석 그늘(AO): 깊이 그림으로 벽 모서리·물건 밑·틈처럼 빛이 덜 드는 곳을 찾아 살짝 어둡게 (화면 절반 크기에서 계산, 가장자리 지키며 흐림)
+   ② 빛 번짐(bloom): 아주 밝은 곳(해·등불·불꽃·마법·하늘 밝은 쪽)이 둘레로 은은하게 번진다 (1/2→1/16 크기로 줄였다 다시 키우며 흐림)
+   ③ 마무리: 가장자리 매끈하게(FXAA, 그림 한 장이라 캔버스 안티앨리어싱이 안 먹으니 대신), 화면 가장자리 살짝 어둡게, 띠 무늬 막는 잡음.
+   재질 셰이더는 그대로다: 그림 한 장의 색 형식(sRGB)이 캔버스와 같아 셰이더를 다시 굽지 않는다.
+   프레임이 계속 낮으면 구석 그늘부터 끄고(POST.aoOff), 그래도 낮으면 Perf가 해상도를 낮춘다. 그래픽카드가 깊이 그림을 못 쓰면 켜지지 않는다 */
+const POST=(()=>{
+  const S={ok:null,rt:null,a1:null,a2:null,bl:[],bu:[],W:0,H:0,aoOff:false,lowN:0,
+    on(){return gfxLv()>=3&&this.ok!==false&&mode!=='title';}};
+  const VS='varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}';
+  const qs=new THREE.Scene(),qc=new THREE.OrthographicCamera(-1,1,1,-1,0,1),quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2));quad.frustumCulled=false;qs.add(quad);qs.autoUpdate=false;
+  const M=(fs,u)=>new THREE.ShaderMaterial({uniforms:u,vertexShader:VS,fragmentShader:fs,depthTest:false,depthWrite:false,toneMapped:false,fog:false});
+  const U=v=>({value:v});
+  /* 깊이 → 눈 기준 자리 */
+  const VP=`uniform sampler2D tD;uniform mat4 uIP;
+    vec3 vpos(vec2 uv){float d=texture2D(tD,uv).x;vec4 v=uIP*vec4(uv*2.-1.,d*2.-1.,1.);return v.xyz/v.w;}`;
+  /* ① 구석 그늘: 둘레 점 12개(돌아가는 나선, 화소마다 다른 각도)가 이 점의 면보다 앞으로 나와 있을수록 어둡다 */
+  const mAO=M(`varying vec2 vUv;${VP}uniform vec2 uPx;uniform float uPS,uR;
+    float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
+    void main(){float d=texture2D(tD,vUv).x;if(d>=.99999){gl_FragColor=vec4(1.);return;}
+      vec3 P=vpos(vUv);float z=-P.z;if(z>95.){gl_FragColor=vec4(1.);return;}
+      vec3 px=vpos(vUv+vec2(uPx.x,0.))-P,nx=P-vpos(vUv-vec2(uPx.x,0.)),py=vpos(vUv+vec2(0.,uPx.y))-P,ny=P-vpos(vUv-vec2(0.,uPx.y));
+      vec3 dx=abs(px.z)<abs(nx.z)?px:nx,dy=abs(py.z)<abs(ny.z)?py:ny;vec3 N=normalize(cross(dx,dy));
+      float rs=uR*uPS/z;rs=clamp(rs,uPx.x*3.,.12);
+      float a0=ign(gl_FragCoord.xy)*6.2832,s=0.;
+      for(int i=0;i<12;i++){float f=(float(i)+.5)/12.;float an=a0+float(i)*2.3999;vec2 o=vec2(cos(an),sin(an))*rs*f;
+        vec3 v=vpos(vUv+o)-P;float vv=dot(v,v);s+=max(dot(N,v)-.02-z*.004,0.)/(vv+.03)*(1.-smoothstep(uR*uR,uR*uR*4.,vv));}
+      float ao=max(0.,1.-s*3./12.);ao=pow(ao,1.5);ao=mix(1.,ao,1.-smoothstep(55.,95.,z));
+      gl_FragColor=vec4(ao,ao,ao,1.);}`,{tD:U(null),uIP:U(new THREE.Matrix4()),uPx:U(new THREE.Vector2()),uPS:U(1),uR:U(.85)});
+  /* 구석 그늘 흐리기: 깊이가 비슷한 이웃끼리만 (모서리가 번지지 않게), 가로·세로 두 번 */
+  const mAOB=M(`varying vec2 vUv;uniform sampler2D tA,tD;uniform vec2 uDir;uniform mat4 uIP;
+    float lz(vec2 uv){float d=texture2D(tD,uv).x;vec4 v=uIP*vec4(0.,0.,d*2.-1.,1.);return -v.z/v.w;}
+    void main(){float z0=lz(vUv),s=0.,w=0.;
+      for(int i=-3;i<=3;i++){vec2 uv=vUv+uDir*float(i);float z=lz(uv);float k=exp(-float(i*i)*.12)*max(0.,1.-abs(z-z0)/(z0*.06+.05));s+=texture2D(tA,uv).r*k;w+=k;}
+      float a=s/max(w,1e-4);gl_FragColor=vec4(a,a,a,1.);}`,{tA:U(null),tD:U(null),uDir:U(new THREE.Vector2()),uIP:U(new THREE.Matrix4())});
+  /* ② 빛 번짐: 밝은 부분만 걸러 절반 크기로 */
+  const mBright=M(`varying vec2 vUv;uniform sampler2D tC;uniform vec2 uPx;uniform float uT;
+    vec3 f(vec2 uv){vec3 c=texture2D(tC,uv).rgb;float l=max(c.r,max(c.g,c.b));float k=smoothstep(uT,uT+.12,l);return c*k;}
+    void main(){vec3 c=(f(vUv+uPx*vec2(-1.,-1.))+f(vUv+uPx*vec2(1.,-1.))+f(vUv+uPx*vec2(-1.,1.))+f(vUv+uPx*vec2(1.,1.)))*.25;gl_FragColor=vec4(c,1.);}`,
+    {tC:U(null),uPx:U(new THREE.Vector2()),uT:U(.84)});
+  /* 줄이며 흐리기·키우며 흐리기 (dual Kawase) */
+  const mDown=M(`varying vec2 vUv;uniform sampler2D tC;uniform vec2 uPx;
+    void main(){vec3 c=texture2D(tC,vUv).rgb*4.;c+=texture2D(tC,vUv+uPx*vec2(-1.,-1.)).rgb+texture2D(tC,vUv+uPx*vec2(1.,-1.)).rgb+texture2D(tC,vUv+uPx*vec2(-1.,1.)).rgb+texture2D(tC,vUv+uPx*vec2(1.,1.)).rgb;gl_FragColor=vec4(c*.125,1.);}`,
+    {tC:U(null),uPx:U(new THREE.Vector2())});
+  const mUp=M(`varying vec2 vUv;uniform sampler2D tC,tB;uniform vec2 uPx;uniform float uK;
+    void main(){vec3 c=vec3(0.);
+      c+=texture2D(tC,vUv+uPx*vec2(-2.,0.)).rgb+texture2D(tC,vUv+uPx*vec2(2.,0.)).rgb+texture2D(tC,vUv+uPx*vec2(0.,-2.)).rgb+texture2D(tC,vUv+uPx*vec2(0.,2.)).rgb;
+      c+=(texture2D(tC,vUv+uPx*vec2(-1.,1.)).rgb+texture2D(tC,vUv+uPx*vec2(1.,1.)).rgb+texture2D(tC,vUv+uPx*vec2(-1.,-1.)).rgb+texture2D(tC,vUv+uPx*vec2(1.,-1.)).rgb)*2.;
+      gl_FragColor=vec4(c/12.+texture2D(tB,vUv).rgb*uK,1.);}`,{tC:U(null),tB:U(null),uPx:U(new THREE.Vector2()),uK:U(1)});
+  /* ③ 마무리: FXAA → 구석 그늘 곱하기 → 빛 번짐 더하기 → 가장자리 어둡게 → 잡음 */
+  const mOut=M(`varying vec2 vUv;uniform sampler2D tC,tA,tB;uniform vec2 uPx;uniform float uAO,uBl,uVg,uDbg,uSh,uRay;uniform sampler2D tR;uniform vec3 uRayC;
+    float lu(vec3 c){return dot(c,vec3(.299,.587,.114));}
+    vec3 T(vec2 uv){return texture2D(tC,uv).rgb;}
+    vec3 fxaa(vec2 uv){vec3 cM=T(uv),cNW=T(uv+uPx*vec2(-1.,-1.)),cNE=T(uv+uPx*vec2(1.,-1.)),cSW=T(uv+uPx*vec2(-1.,1.)),cSE=T(uv+uPx*vec2(1.,1.));
+      float lM=lu(cM),lNW=lu(cNW),lNE=lu(cNE),lSW=lu(cSW),lSE=lu(cSE);
+      float lMin=min(lM,min(min(lNW,lNE),min(lSW,lSE))),lMax=max(lM,max(max(lNW,lNE),max(lSW,lSE)));
+      if(lMax-lMin<max(.0312,lMax*.125))return clamp(cM+(cM*4.-cNW-cNE-cSW-cSE)*.06*uSh,0.,1.);
+      vec2 dir=vec2(-((lNW+lNE)-(lSW+lSE)),((lNW+lSW)-(lNE+lSE)));
+      float rd=max((lNW+lNE+lSW+lSE)*(.25/8.),1./128.),rc=1./(min(abs(dir.x),abs(dir.y))+rd);
+      dir=clamp(dir*rc,-8.,8.)*uPx;
+      vec3 A=.5*(T(uv+dir*(1./3.-.5))+T(uv+dir*(2./3.-.5))),B=A*.5+.25*(T(uv-dir*.5)+T(uv+dir*.5));float lB=lu(B);
+      return (lB<lMin||lB>lMax)?A:B;}
+    float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
+    void main(){vec3 c=fxaa(vUv);
+      float a=texture2D(tA,vUv).r;c*=mix(1.,a,uAO);
+      vec3 b=texture2D(tB,vUv).rgb/3.4;c+=b*uBl*(1.-c*.6);
+      if(uDbg>.5)c=vec3(a);
+      c+=uRayC*texture2D(tR,vUv).r*uRay*(1.-c*.7);
+      {float l=dot(c,vec3(.2126,.7152,.0722));c*=mix(vec3(.982,.993,1.025),vec3(1.015,1.,.978),smoothstep(.15,.75,l));}
+      vec2 q=vUv-.5;c*=1.-dot(q,q)*uVg;
+      c+=(ign(gl_FragCoord.xy)-.5)/255.;
+      gl_FragColor=vec4(c,1.);}`,{tC:U(null),tA:U(null),tB:U(null),uPx:U(new THREE.Vector2()),uAO:U(1),uBl:U(.42),uVg:U(.38),uDbg:U(0),uSh:U(1),uRay:U(0),tR:U(null),uRayC:U(new THREE.Color(1,.88,.68))});
+  /* 햇살 줄기: 하늘(깊이 끝)에서 밝은 부분을 1/4 크기로 걸러, 해 쪽으로 늘여 흐린다. 건물·나무 사이로 빛줄기가 새어 나온다 */
+  const mRM=M(`varying vec2 vUv;uniform sampler2D tC,tD;uniform vec2 uSun;uniform float uAsp;
+    void main(){float d=texture2D(tD,vUv).x;vec3 c=texture2D(tC,vUv).rgb;float l=dot(c,vec3(.33));vec2 q=(vUv-uSun)*vec2(uAsp,1.);
+      float m=d>=.99999?smoothstep(.78,.98,l)*exp(-dot(q,q)*9.):0.;gl_FragColor=vec4(m,m,m,1.);}`,{tC:U(null),tD:U(null),uSun:U(new THREE.Vector2()),uAsp:U(1)});
+  const mRB=M(`varying vec2 vUv;uniform sampler2D tM;uniform vec2 uSun;uniform float uLen;
+    float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
+    void main(){vec2 d=(vUv-uSun)*uLen/24.;vec2 uv=vUv-d*ign(gl_FragCoord.xy);float s=0.,w=1.,t=0.;
+      for(int i=0;i<24;i++){s+=texture2D(tM,uv).r*w;t+=w;w*=.955;uv-=d;}gl_FragColor=vec4(vec3(s/t),1.);}`,{tM:U(null),uSun:U(new THREE.Vector2()),uLen:U(.6)});
+  const pass=(m,to)=>{quad.material=m;renderer.setRenderTarget(to);renderer.render(qs,qc);};
+  const mk=(w,h,o)=>new THREE.WebGLRenderTarget(Math.max(1,w|0),Math.max(1,h|0),Object.assign({minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:false,stencilBuffer:false},o||{}));
+  const _v=new THREE.Vector2(),_sd=new THREE.Vector3(),_cd=new THREE.Vector3(),_sp=new THREE.Vector3();let white=null;
+  function size(){renderer.getDrawingBufferSize(_v);const W=_v.x|0,H=_v.y|0;if(W===S.W&&H===S.H&&S.rt)return;S.W=W;S.H=H;
+    for(const r of [S.rt,S.a1,S.a2,S.g1,S.g2,...S.bl,...S.bu])if(r)r.dispose();
+    const dt=new THREE.DepthTexture(W,H);dt.type=renderer.capabilities.isWebGL2?THREE.FloatType:THREE.UnsignedShortType;dt.minFilter=dt.magFilter=THREE.NearestFilter;
+    S.rt=mk(W,H,{depthBuffer:true,depthTexture:dt});S.rt.texture.encoding=renderer.outputEncoding;
+    S.a1=mk(W/2,H/2);S.a2=mk(W/2,H/2);S.g1=mk(W/4,H/4);S.g2=mk(W/4,H/4);S.bl=[];S.bu=[];for(let i=1;i<=5;i++){S.bl.push(mk(W/2**i,H/2**i));S.bu.push(mk(W/2**i,H/2**i));}}
+  /* 처음 한 번: 이 기기가 깊이 그림을 쓸 수 있는지 */
+  function check(){if(S.ok!==null)return S.ok;try{const gl=renderer.getContext();S.ok=!!(renderer.capabilities.isWebGL2||renderer.extensions.get('WEBGL_depth_texture'));
+      if(S.ok){size();renderer.setRenderTarget(S.rt);const st=gl.checkFramebufferStatus(gl.FRAMEBUFFER);renderer.setRenderTarget(null);if(st!==gl.FRAMEBUFFER_COMPLETE)S.ok=false;}}catch(e){S.ok=false;}return S.ok;}
+  S.render=function(){if(!this.on()||!check()){renderer.render(scene,camera);return;}
+    size();const W=S.W,H=S.H,prev=renderer.getRenderTarget(),ac=renderer.autoClear;
+    renderer.setRenderTarget(S.rt);renderer.render(scene,camera);renderer.autoClear=true;
+    const ip=camera.projectionMatrixInverse,useAO=!S.aoOff&&(!scene.fog||scene.fog.far>20);
+    if(useAO){mAO.uniforms.tD.value=S.rt.depthTexture;mAO.uniforms.uIP.value.copy(ip);mAO.uniforms.uPx.value.set(1/W,1/H);mAO.uniforms.uPS.value=camera.projectionMatrix.elements[5]*.5;pass(mAO,S.a1);
+      mAOB.uniforms.tD.value=S.rt.depthTexture;mAOB.uniforms.uIP.value.copy(ip);
+      mAOB.uniforms.tA.value=S.a1.texture;mAOB.uniforms.uDir.value.set(2/W,0);pass(mAOB,S.a2);
+      mAOB.uniforms.tA.value=S.a2.texture;mAOB.uniforms.uDir.value.set(0,2/H);pass(mAOB,S.a1);}
+    /* 빛 번짐 */
+    const B=S.bl;mBright.uniforms.tC.value=S.rt.texture;mBright.uniforms.uPx.value.set(.5/W,.5/H);pass(mBright,B[0]);
+    for(let i=1;i<B.length;i++){mDown.uniforms.tC.value=B[i-1].texture;mDown.uniforms.uPx.value.set(1/B[i-1].width,1/B[i-1].height);pass(mDown,B[i]);}
+    /* 키우며 흐리기: 작은 것부터 한 단계 큰 크기로 키우며 그 크기에서 줄일 때 쓴 그림을 섞는다 (bu = 키운 쪽 그림, 크기는 bl과 같다) */
+    let src=B[B.length-1];for(let i=B.length-1;i>=1;i--){mUp.uniforms.tC.value=src.texture;mUp.uniforms.tB.value=B[i-1].texture;mUp.uniforms.uPx.value.set(.5/src.width,.5/src.height);mUp.uniforms.uK.value=.6;pass(mUp,S.bu[i-1]);src=S.bu[i-1];}
+    /* 햇살 줄기: 해가 화면 앞쪽에 있고 낮일 때만 */
+    let ray=0;{const sd=_sd.copy(sun.position).sub(sun.target.position).normalize();camera.getWorldDirection(_cd);const f=sd.dot(_cd);
+      if(f>.05&&sun.intensity>.5&&!S.aoOff){_sp.copy(camera.position).addScaledVector(sd,300).project(camera);
+        const sx=_sp.x*.5+.5,sy=_sp.y*.5+.5;ray=Math.min(1,(f-.05)*2.5)*Math.min(1,(sun.intensity-.5)*2.5)*Math.max(0,1-Math.max(Math.abs(_sp.x),Math.abs(_sp.y))*.45);
+        if(ray>.01){mRM.uniforms.tC.value=S.rt.texture;mRM.uniforms.tD.value=S.rt.depthTexture;mRM.uniforms.uSun.value.set(sx,sy);mRM.uniforms.uAsp.value=W/H;pass(mRM,S.g1);
+          mRB.uniforms.tM.value=S.g1.texture;mRB.uniforms.uSun.value.set(sx,sy);mRB.uniforms.uLen.value=.7;pass(mRB,S.g2);
+          mRB.uniforms.tM.value=S.g2.texture;mRB.uniforms.uLen.value=.25;pass(mRB,S.g1);}}}
+    mOut.uniforms.uRay.value=ray*.45;mOut.uniforms.tR.value=S.g1.texture;
+    mOut.uniforms.tC.value=S.rt.texture;mOut.uniforms.tA.value=useAO?S.a1.texture:(white||(white=(()=>{const t=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1);t.needsUpdate=true;return t;})()));
+    mOut.uniforms.tB.value=S.bu[0].texture;mOut.uniforms.uPx.value.set(1/W,1/H);
+    const night=typeof hemi!=='undefined'?hemi.intensity<.4:false;mOut.uniforms.uBl.value=night?.9:.5;mOut.uniforms.uDbg.value=S.dbg?1:0;
+    pass(mOut,prev);renderer.autoClear=ac;};
+  /* 프레임이 계속 낮으면 구석 그늘을 끈다 (Perf가 2초마다 부른다) */
+  S.fps=function(f){if(!this.on())return;if(f<38){this.lowN++;if(this.lowN>=2&&!this.aoOff)this.aoOff=true;
+      /* 구석 그늘을 끄고 해상도도 바닥인데 계속 낮으면 '높음'으로 내린다 (설정 창에도 그대로 보인다) */
+      else if(this.lowN>=6&&Perf.dpr<=Perf.minDpr+.05){this.lowN=0;OPT.gfx=2;optSave();applyGfx();try{const gs=$('#opGfx');if(gs)gs.value='2';}catch(e){}}}
+    else if(f>50)this.lowN=Math.max(0,this.lowN-1);};
+  return S;})();
+
+/* ---------- 화면 밖 물건 안 그리기 (CULL, 2026-12-23) ----------
+   여러 개를 한 번에 그리는 묶음(InstancedMesh)과 뼈대로 움직이는 몸(SkinnedMesh)은 three가 크기를 몰라 '늘 그리기'(frustumCulled=false)로 두었다.
+   그래서 1~7km 떨어진 다른 맵(도서관·엑시즈 시장·하레나 장식)의 묶음 수십만 삼각형이 어디서나 매 프레임(그림자까지) 그려졌다.
+   묶음은 모든 개체를 감싸는 공을 한 번 구해 두고(개체 자리가 바뀌면 다시), 몸은 뿌리 뼈 둘레 공으로, 화면(그림자 상자) 밖이면 건너뛴다.
+   셰이더로 꼭짓점을 멀리 옮기는 재질(ShaderMaterial)과 프레임마다 개체를 옮기는 묶음(DynamicDrawUsage)은 그대로 늘 그린다.
+   새로 붙는 물체는 scene.add 를 지켜보다가 몇 프레임 뒤(만든 쪽이 설정을 다 마친 뒤)에 한 번 살핀다 */
+const CULL=(()=>{
+  const C={q:[],h:0,n:0,on:true,f:0};const _s=new THREE.Sphere(),_m=new THREE.Matrix4(),_v=new THREE.Vector3(),_b=new THREE.Box3();
+  /* 묶음 전체를 감싸는 공 (물체 자기 좌표) */
+  function ibs(o){const g=o.geometry;if(!g.boundingSphere)g.computeBoundingSphere();const gs=g.boundingSphere,n=o.count;_b.makeEmpty();let rmax=0;
+    for(let i=0;i<n;i++){o.getMatrixAt(i,_m);_v.copy(gs.center).applyMatrix4(_m);_b.expandByPoint(_v);const sc=_m.getMaxScaleOnAxis();if(sc*gs.radius>rmax)rmax=sc*gs.radius;}
+    const s=o._ibs||(o._ibs=new THREE.Sphere());if(_b.isEmpty()){s.center.set(0,0,0);s.radius=0;}else{_b.getBoundingSphere(s);s.radius+=rmax+3;}
+    o._ibsV=o.instanceMatrix.version;o._ibsN=n;o._ibsG=g;return s;}
+  const FI=THREE.Frustum.prototype.intersectsObject;
+  THREE.Frustum.prototype.intersectsObject=function(o){
+    if(o._cull===1){if(o.instanceMatrix.version!==o._ibsV||o.count!==o._ibsN||o.geometry!==o._ibsG)ibs(o);_s.copy(o._ibs).applyMatrix4(o.matrixWorld);return this.intersectsSphere(_s);}
+    if(o._cull===2){const sk=o.skeleton,r=sk&&sk.bones[0];if(!r)return true;_s.center.setFromMatrixPosition(r.matrixWorld);_s.radius=o._skR;return this.intersectsSphere(_s);}
+    return FI.call(this,o);};
+  function look(o){if(o.frustumCulled||o._cull!==undefined)return;o._cull=0;const m=o.material;if(!m||(Array.isArray(m)?m:[m]).some(x=>x.isShaderMaterial||x.isRawShaderMaterial))return;
+    if(o.isInstancedMesh){if(o.instanceMatrix.usage===THREE.DynamicDrawUsage)return;o._cull=1;ibs(o);o.frustumCulled=true;C.n++;}
+    else if(o.isSkinnedMesh&&o.skeleton&&o.skeleton.bones.length){const g=o.geometry;if(!g.boundingSphere)g.computeBoundingSphere();o.matrixWorld.decompose(_v,new THREE.Quaternion(),_b.min);
+      o._skR=Math.max(2.5,g.boundingSphere.radius*Math.max(_b.min.x,_b.min.y,_b.min.z)*1.6+1);o._cull=2;o.frustumCulled=true;C.n++;}}
+  C.scan=function(root){if(!this.on)return;root.traverse(o=>{if((o.isInstancedMesh||o.isSkinnedMesh)&&!o.frustumCulled)look(o);});};
+  /* 새로 붙은 물체: 30프레임 뒤에 살핀다 */
+  /* 어디에 붙든(이미 세상에 있는 묶음에 나중에 붙는 주민 몸 등) 붙는 물체를 지켜본다 */
+  const add=THREE.Object3D.prototype.add;THREE.Object3D.prototype.add=function(...a){for(const o of a)if(o&&o.isObject3D&&o._cq!==C.f){o._cq=C.f;C.q.push([o,C.f+30]);}return add.apply(this,a);};
+  C.tick=function(){this.f++;const q=this.q;if(this.h>=q.length)return;const t0=performance.now();
+    while(this.h<q.length&&q[this.h][1]<=this.f&&performance.now()-t0<3){const o=q[this.h++][0];if(o.parent&&!(o._cull!==undefined&&!o.children.length))this.scan(o);}
+    if(this.h>4096&&this.h*2>q.length){q.splice(0,this.h);this.h=0;}};
+  return C;})();
 
 /* ---------- 분수와 불: 흐르는 물줄기, 물결, 물보라 / 흔들리는 등불과 화덕 불
    함수 선언만 있어서 어느 파일에서든 부를 수 있다. 움직이는 것들은 AMB 목록에 넣고 updateAmbient가 돌린다. */
@@ -14112,7 +14268,10 @@ function blendKeys(keys,p,idleObj,names){
 
 /* ---------- 효과음: 파일 없이 브라우저에서 바로 만든다 (Web Audio) ---------- */
 /* 설정 (ESC 메뉴): 배경 음악·효과음·NPC 목소리 크기, FPS 표시. 이 기기에 저장 */
-const OPT=(()=>{const d={bgm:1,sfx:1,voice:1,fps:0,gfx:1,mini:'zone',bright:1,sens:1,mic:'',spk:''};try{const o=JSON.parse(localStorage.getItem('orlando3d.opt')||'{}');for(const k in d)if(typeof o[k]===typeof d[k]||(k==='fps'))d[k]=o[k];}catch(e){}return d;})();
+const OPT=(()=>{const d={bgm:1,sfx:1,voice:1,fps:0,gfx:1,mini:'zone',bright:1,sens:1,mic:'',spk:'',gv:0};try{const o=JSON.parse(localStorage.getItem('orlando3d.opt')||'{}');for(const k in d)if(typeof o[k]===typeof d[k]||(k==='fps'))d[k]=o[k];}catch(e){}
+  /* 2026-12-23 그래픽 '최고'가 생겼다: 컴퓨터에서 그래픽을 바꾼 적 없는(보통 그대로인) 사람은 최고로 시작한다. 프레임이 계속 낮으면 POST가 알아서 높음으로 내린다. 휴대폰은 그대로 */
+  if(!d.gv){let mob=false;try{mob=matchMedia('(pointer:coarse)').matches;}catch(e){}if(d.gfx===1&&!mob)d.gfx=3;d.gv=1;}
+  return d;})();
 function optSave(){try{localStorage.setItem('orlando3d.opt',JSON.stringify(OPT));}catch(e){}}
 /* 마이크·스피커 고르기 (설정 → 장치). 스피커는 브라우저가 받쳐 줄 때만 (setSinkId) */
 const DEV={sinkOk:typeof HTMLMediaElement!=='undefined'&&'setSinkId' in HTMLMediaElement.prototype};
@@ -14392,7 +14551,7 @@ const VFX=(function(){
   /* 품질: 그래픽 단계(낮음·보통·높음)와 지금 프레임 속도를 보고 덧붙이는 효과의 양을 자동으로 줄인다.
      프레임이 떨어지면 입자 수·추가 모양을 먼저 줄여서, 화려함 때문에 렉이 생기지 않게 한다 */
   let Qa=1,avgDt=1/60;
-  const Qf=()=>{const L=typeof gfxLv==='function'?gfxLv():1;return Qa*(L===0?.5:L===2?1.2:1);};
+  const Qf=()=>{const L=typeof gfxLv==='function'?gfxLv():1;return Qa*(L===0?.5:L>=2?1.2:1);};
   const camP=()=>camera.position;
   const far=(p,d=55)=>{const c=camP(),dx=p.x-c.x,dy=p.y-c.y,dz=p.z-c.z;return dx*dx+dy*dy+dz*dz>d*d;};
   const mkTex=(star)=>{const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');const g=x.createRadialGradient(32,32,0,32,32,32);
@@ -16239,6 +16398,14 @@ function rDress(g,o){const S=g.userData.stick;if(!S)return;const H=S.head,U=S.up
    눈·눈썹·볼 홍조·주름 같은 얼굴 그림 조각, 반짝이는 쇠붙이, 빛나는 것은 따로 둔다.
    빚는 일은 일꾼 스레드에서 하고, 다 되면 옛 조각과 바꿔 낀다 (그 전까지는 지금 모습 그대로). 입은 그리지 않는다 */
 const NSM={T:.024,done:new Map(),wait:new Map(),w:null,id:0};
+/* 빚은 NPC 거리별 모양 (NLOD, 2026-12-23): 빚은 얼굴·몸은 한 사람에 삼각형 4만~7만 개라, 길드홀처럼 사람이 많은 곳에서 수십만 개가 됐다.
+   가까우면 고운 모양, 멀면(보통 16m·높음 22m·최고 26m 넘게) 같은 거리 함수를 2.4배 성긴 격자로 빚은 거친 모양(약 1/6)으로 바꾼다. 0.2초마다 */
+const NLOD={L:[],t:0,_v:new THREE.Vector3(),
+  add(m,hi,lo){m.userData.nl={hi,lo};this.L.push(m);},
+  tick(dt){if((this.t-=dt)>0)return;this.t=.2;const g=gfxLv(),D=g===0?10:g===1?16:g===2?22:26,D2=D*D,cp=camera.position,v=this._v;let k=0;
+    for(const m of this.L){const nl=m.userData.nl;if(!nl)continue;if(!m.parent){if((nl.gone=(nl.gone||0)+1)>50)continue;}else nl.gone=0;this.L[k++]=m;
+      const far=m.parent&&v.setFromMatrixPosition(m.matrixWorld).distanceToSquared(cp)>D2,want=far?nl.lo:nl.hi;if(m.geometry!==want)m.geometry=want;}
+    this.L.length=k;}};
 function _nsmWorkerMain(){
   const TAU=Math.PI*2;
   const smin=(a,b,k)=>{const h=Math.max(k-Math.abs(a-b),0)/k;return Math.min(a,b)-h*h*k*.25;};
@@ -16286,13 +16453,15 @@ function _nsmWorkerMain(){
   self.onmessage=ev=>{const {id,groups}=ev.data,out=[],tr=[];
     for(const G of groups){const ps=G.prims.map(q=>({c:q.c,R:q.R,d:primF(q)})).filter(q=>q.d),K=G.K,det=DET[G.role];
       const f=(x,y,z)=>{let d=1e9;for(const q of ps){const bx=x-q.c[0],by=y-q.c[1],bz=z-q.c[2],bd=Math.sqrt(bx*bx+by*by+bz*bz)-q.R;if(bd>d+K)continue;d=smin(d,q.d(x,y,z),K);}d-=G.grow||0;if(det&&d<.02)d+=det(x,y,z);return d;};
-      const r=net(f,G.b0,G.b1,G.h);out.push(r);tr.push(r.P.buffer,r.N.buffer,r.I.buffer);}
+      const r=net(f,G.b0,G.b1,G.h);out.push(r);tr.push(r.P.buffer,r.N.buffer,r.I.buffer);
+      const lo=net(f,G.b0,G.b1,G.h*2.4);r.lo=lo;tr.push(lo.P.buffer,lo.N.buffer,lo.I.buffer);}   /* 멀리서 쓸 거친 모양 (2026-12-23, 삼각형 약 1/6) */
     self.postMessage({id,out},tr);};
 }
 function _nsmWorker(){if(NSM.w!==null)return NSM.w;
   try{NSM.w=new Worker(URL.createObjectURL(new Blob(['('+_nsmWorkerMain.toString()+')()'],{type:'text/javascript'})));
     NSM.w.onmessage=e=>{const {id,out}=e.data,key=NSM.ids.get(id);NSM.ids.delete(id);
-      const geos=out.map(r=>{const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(r.P,3));g.setAttribute('normal',new THREE.BufferAttribute(r.N,3));g.setIndex(new THREE.BufferAttribute(r.I,1));g.computeBoundingSphere();return g;});
+      const mkG=r=>{const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(r.P,3));g.setAttribute('normal',new THREE.BufferAttribute(r.N,3));g.setIndex(new THREE.BufferAttribute(r.I,1));g.computeBoundingSphere();return g;};
+      const geos=out.map(r=>{const g=mkG(r);if(r.lo&&r.lo.I.length)g.userData.lo=mkG(r.lo);return g;});
       NSM.done.set(key,geos);const cbs=NSM.wait.get(key)||[];NSM.wait.delete(key);for(const cb of cbs)cb(geos);};
     NSM.w.onerror=()=>{NSM.w=false;};NSM.ids=new Map();}catch(e){NSM.w=false;}
   return NSM.w;}
@@ -16336,7 +16505,7 @@ function npcSculptMerge(g,o){const S=g.userData.stick;if(!S)return;const H=S.hea
       for(const [m] of its){if(m===J)old.userData.self=J;else old.add(m);}}}
   if(!groups.length)return;
   const key=JSON.stringify(groups);
-  const apply=geos=>{const olds=new Set();geos.forEach((geo,i)=>{const s=slots[i];if(!geo.index||!geo.index.count)return;const hr=groups[i].role==='hair',m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:s.hex,roughness:hr?.5:Math.min(.9,s.rough)}));m.castShadow=true;m.userData.sculpted=1;s.J.add(m);olds.add(s.old);});
+  const apply=geos=>{const olds=new Set();geos.forEach((geo,i)=>{const s=slots[i];if(!geo.index||!geo.index.count)return;const hr=groups[i].role==='hair',m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:s.hex,roughness:hr?.5:Math.min(.9,s.rough)}));m.castShadow=true;m.userData.sculpted=1;s.J.add(m);olds.add(s.old);if(geo.userData.lo)NLOD.add(m,geo,geo.userData.lo);});
     for(const old of olds){old.visible=false;if(old.userData.self)old.userData.self.material=new THREE.MeshBasicMaterial({visible:false});}};
   if(NSM.done.has(key)){apply(NSM.done.get(key));return;}
   if(NSM.wait.has(key)){NSM.wait.get(key).push(apply);return;}
@@ -38402,7 +38571,7 @@ function loopBody(){if(HCHL.u||FARB.u)return;   /* 허칠을 서둘러 짓는 �
     if(P&&P.bowDraw)bowCancel();if(P&&P.ray)rayEnd();if(P&&P.flame){P.flame=null;sfxStop('mg_fire');if(myMoId==='flame'){swingT=1;myMo=null;myMoId='';}}updateViewModel(dt,0);updateNetMonsters(dt);for(const m of monsters)m.tag.hidden=true;
     if(npcCur&&npcCur.poses&&npcCur.mesh){npcCur.mesh.userData.pose=npcCur.poses.talk;animNpc(npcCur.mesh,tAll,dt);}}   /* 말하는 동안에도 몸짓을 이어 간다 (버키: 손짓하며 설명) */
   updateFx(dt);VFX.update(dt);updateAmbient(dt);seaTick(dt);if(typeof questMarkTick==='function')questMarkTick(dt);zoneMotes(dt);updateOthers(dt);animateDungeonLights(tAll);updatePortals(tAll);
-  if(mode!=='title'){const pp=player?player.position:camera.position;LightPool.update(dt,pp);InstChunks.update(camera.position);geocTick();mapSplitTick(dt);for(const m of monsters)if(m.mesh)setFarHidden(m.mesh,m.mesh.position.distanceToSquared(camera.position)>95*95);}
+  if(mode!=='title'){const pp=player?player.position:camera.position;LightPool.update(dt,pp);InstChunks.update(camera.position);CULL.tick();NLOD.tick(dt);geocTick();mapSplitTick(dt);for(const m of monsters)if(m.mesh)setFarHidden(m.mesh,m.mesh.position.distanceToSquared(camera.position)>95*95);}
   Perf.tick();fpsTick();Rebase.tick(dt);HCHL.tick();LAZYG.tick();FARB.tick();
   updateHazards(dt);updateTeles(dt);for(const f of lairFlames)f.scale.set(1+Math.sin(tAll*11+f.position.z)*.12,1+Math.sin(tAll*7+f.position.z)*.2,1);renderMirror(dt);
   if(mode==='world'){updateBossBar();
@@ -38411,7 +38580,7 @@ function loopBody(){if(HCHL.u||FARB.u)return;   /* 허칠을 서둘러 짓는 �
   /* 첫 화면(시작 창)은 불투명해서 뒤의 세상이 보이지 않는다: 그동안은 세상을 그리지 않는다 (물체 4만 개를 매 프레임 그리느라 로딩이 끝난 뒤에도 첫 화면이 늦게 떴다) */
   if(mode==='title'&&!START_EL.hidden){titleWarm();return;}
   if(mode==='world'&&SLT3.size+(cam.third?1:0)+others.size)slTrail3All();
-  renderer.render(scene,camera);if(typeof ninVisionRender==='function')ninVisionRender();
+  POST.render();if(typeof ninVisionRender==='function')ninVisionRender();
   /* 시작 창에서 다 못 올린 세상은 게임 안에서도 프레임마다 조금씩 이어서 올린다 (들어가기 전에 다 올릴 때까지 기다리지 않는다) */
   if(!TW.done&&TW.list)titleWarm(true);
 }
