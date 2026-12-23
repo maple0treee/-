@@ -3405,6 +3405,11 @@ make();addEventListener('resize',function(){clearTimeout(tm);tm=ST(make,250);});
    세상은 뒤에서 짓고, 로딩 화면은 '모험 시작'을 눌렀는데 아직 다 못 지었을 때만 뜬다 (wait) */
 /* 짓는 동안 장면에 붙은 물체 (EW가 셰이더를 미리 굽는 데 쓴다) */
 const EWQ=[];let EWHOOK=null;
+/* 홈 화면에서 손대는 동안 뒤에서 짓기 멈추기 (2026-12-24, 원호 "홈 화면부터 렉"): 홈이 뜬 뒤 20초쯤은 먼 맵·허칠·땅 계산·그래픽카드 올리기가
+   뒤에서 돌아 마우스를 움직이거나 누를 때 화면이 끊겼다. 마우스·키·휠을 쓰고 1.2초 안에는 그 일들을 쉬고, 가만히 있을 때 마저 한다.
+   다 짓기 전에 '모험 시작'을 누르면 예전처럼 로딩 화면에서 서둘러 끝낸다 */
+let _uact=-1e9;for(const t of ['pointermove','pointerdown','keydown','wheel','touchstart'])addEventListener(t,()=>{_uact=performance.now();},{capture:true,passive:true});
+function homeHold(){return typeof mode!=='undefined'&&mode==='title'&&performance.now()-_uact<1200;}
 const BOOT=(()=>{const L=document.getElementById('loading'),M=document.getElementById('loadMsg'),S=document.getElementById('start'),N=245;let k=0,last=performance.now(),on=true,bld=true,pq=null;
   if(M)M.textContent='불러오는 중… 0%';
   const inS=e=>S&&e.target instanceof Node&&S.contains(e.target)&&!S.hidden&&!pq;
@@ -3431,7 +3436,9 @@ const BOOT=(()=>{const L=document.getElementById('loading'),M=document.getElemen
   const ch=new MessageChannel(),q=[];ch.port1.onmessage=()=>{const f=q.shift();if(f)f();};
   const pass=()=>new Promise(r=>{q.push(r);ch.port2.postMessage(0);});
   /* 다 지은 뒤에도 짓는 코드(FARB: 먼 맵 나중에 짓기)가 부르면: 급하면(로딩 화면) 40ms, 시작 창 12ms, 게임 안 4ms씩만 일하고 쉰다 */
-  const late=()=>{const t=performance.now(),u=typeof FARB!=='undefined'&&FARB.u,b=u?40:typeof mode!=='undefined'&&mode==='title'?12:4;if(t-last<b)return null;
+  const late=()=>{const t=performance.now(),u=typeof FARB!=='undefined'&&FARB.u;
+    if(!u&&homeHold())return new Promise(r=>{const w=()=>homeHold()?_raf.call(W,w):_st.call(W,r,0);_raf.call(W,w);}).then(()=>{last=performance.now();});   /* 홈에서 손대는 동안은 쉰다 */
+    const b=u?40:typeof mode!=='undefined'&&mode==='title'?12:4;if(t-last<b)return null;
     return (u?pass():new Promise(r=>_raf.call(W,()=>_st.call(W,r,0)))).then(()=>{last=performance.now();});};
   return {get on(){return on;},get k(){return k;},get q(){return pq;},raf:f=>_raf.call(W,f),
     /* 지난번에 넘긴 뒤 40ms 넘게 일했으면(must면 늘) 한 번 넘긴다. 시작 창이 떠 있으면 조금 더 자주 넘겨 미리보기가 덜 끊기게 */
@@ -3484,7 +3491,7 @@ const LAZYG={on:true,jobs:[],flushed:false,
     try{twAdd([j.m]);}catch(e){}return true;},
   /* 그 자리 가까이의 땅은 지금 바로 끝까지 */
   prep(x,z){for(const j of this.jobs)if(!j.done&&this.near(j,x,z,350))while(!this.step(j));},
-  tick(){if(BOOT.on)return;if(!this.jobs.length){if(!this.flushed){this.flushed=true;GRC.flush();}return;}
+  tick(){if(BOOT.on||homeHold())return;if(!this.jobs.length){if(!this.flushed){this.flushed=true;GRC.flush();}return;}
     if(player&&mode!=='title')this.prep(player.position.x,player.position.z);
     const t0=performance.now(),bud=mode==='title'?10:3;while(this.jobs.length&&performance.now()-t0<bud){if(this.step(this.jobs[0]))this.jobs.shift();}}};
 /* 먼 맵 나중에 짓기 (FARB): 첫 로딩에서 뺀 맵(마차 길·성·길드홀·기사단 본부·시장·도서관)은 다 지은 뒤(홈 화면)부터 뒤에서 조금씩 짓는다.
@@ -6916,7 +6923,7 @@ const Rebase={done:new WeakSet(),watch:[],t:0,it:null,_I:new THREE.Matrix4(),_M:
         o.position.copy(cc);o.updateMatrix();o.updateMatrixWorld(true);t0=performance.now();continue;}if(((i&15)===15||L[i].isMesh)&&late()){yield;t0=performance.now();}}
   },
   /* 나중에 생긴 메시도 챙기고, 옮긴 뒤 누가 꼭짓점을 세상 좌표로 다시 쓰면(움직이는 것) 되돌린다 */
-  tick(dt){const busy=HCHL.st&&!HCHL.done||FARB.st&&!FARB.done;   /* 허칠을 짓는 중에는 옮기지 않는다 (짓는 코드가 아직 꼭짓점을 고치고 있다) */
+  tick(dt){if(homeHold())return;const busy=HCHL.st&&!HCHL.done||FARB.st&&!FARB.done;   /* 허칠을 짓는 중에는 옮기지 않는다 (짓는 코드가 아직 꼭짓점을 고치고 있다) */
     /* 3초마다 살피기: 예전에는 한 프레임에 다 해서(세상 전체 훑기) 3초마다 15~40ms씩 끊겼다 → 프레임마다 2ms씩 나눠서 */
     if(this.it){if(busy){this.it=null;return;}const t0=performance.now();while(performance.now()-t0<2){if(this.it.next().done){this.it=null;break;}}return;}
     if((this.t+=dt)<3)return;this.t=0;if(busy)return;
@@ -28127,7 +28134,9 @@ const HCHL={st:0,done:false,u:0,last:0,cbs:[],t0:0,
   isH(x,z){if(!(x>=800))return false;const I=OR.isleAt(x,z);return !!I&&(I.id==='hlodge'||!!OR.HCH.fam(I.id));},
   /* 쉬어 가기: 급하면(로딩 화면) 40ms마다 잠깐, 시작 창이면 12ms, 게임 안이면 프레임마다 4ms만 */
   ch:null,q:[],
-  y(){const t=performance.now(),u=this.u>0,b=u?40:mode==='title'?12:4;if(t-this.last<b)return null;
+  y(){const t=performance.now(),u=this.u>0,b=u?40:mode==='title'?12:4;
+    if(!u&&homeHold())return new Promise(r=>{const w=()=>homeHold()?requestAnimationFrame(w):setTimeout(r,0);requestAnimationFrame(w);}).then(()=>{this.last=performance.now();});   /* 홈에서 손대는 동안은 쉰다 */
+    if(t-this.last<b)return null;
     return new Promise(r=>{if(u){if(!this.ch){this.ch=new MessageChannel();this.ch.port1.onmessage=()=>{const f=this.q.shift();if(f)f();};}this.q.push(r);this.ch.port2.postMessage(0);}else requestAnimationFrame(()=>setTimeout(r,0));}).then(()=>{this.last=performance.now();});},
   start(){if(this.st)return;if(!FARB.done){if(!this.fw){this.fw=1;if(this.u){FARB.u=1;FARB.cbs.unshift(()=>{FARB.u=0;});}FARB.cbs.push(()=>{this.fw=0;this.start();});FARB.start();}return;}   /* 먼 맵(FARB)을 다 지은 뒤에 */
     this.st=1;this.last=performance.now();const before=new Set(scene.children);
@@ -38675,7 +38684,7 @@ await BOOT.z();const TW={list:null,lights:null,i:0,n:200,rt:null,done:false,L:29
    그래픽카드가 앞 묶음을 다 그린 뒤에만 다음 묶음을 보낸다: 끝없이 쌓아 두면 캐릭터 그림처럼 결과를 기다리는 일이 그게 다 끝날 때까지(몇 초) 멈췄다 */
 function twLayers(B,on){const L=TW.L;if(on){TW.had=new Set();for(const o of TW.lights)if(o.layers.mask&(1<<L))TW.had.add(o);else o.layers.enable(L);for(const o of B)if(o.layers.mask&(1<<L))TW.had.add(o);else o.layers.enable(L);}
   else{for(const o of TW.lights)if(!TW.had.has(o))o.layers.disable(L);for(const o of B)if(!TW.had.has(o))o.layers.disable(L);TW.had=null;}}
-function titleWarm(game){if(TW.done||warmGpu.done&&!TW.more)return;if(game&&!TW.g){TW.g=1;TW.n=Math.min(TW.n,60);}   /* 게임 안: 한 번에 적게 (프레임이 끊기지 않게) */
+function titleWarm(game){if(TW.done||warmGpu.done&&!TW.more||!game&&homeHold())return;if(game&&!TW.g){TW.g=1;TW.n=Math.min(TW.n,60);}   /* 게임 안: 한 번에 적게 (프레임이 끊기지 않게) */
   const gl=renderer.getContext();
   if(TW.ext===undefined)TW.ext=gl.getExtension('KHR_parallel_shader_compile')||null;
   if(TW.fence){if(gl.getSyncParameter(TW.fence,gl.SYNC_STATUS)!==gl.SIGNALED){TW.slow=1;if(++TW.wait>3){TW.wait=0;TW.n=Math.max(25,TW.n>>1);}return;}gl.deleteSync(TW.fence);TW.fence=null;TW.wait=0;}
