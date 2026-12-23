@@ -4111,6 +4111,11 @@ const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 renderer.outputEncoding=THREE.sRGBEncoding;renderer.toneMapping=THREE.LinearToneMapping;renderer.toneMappingExposure=.64;   /* 전체 밝기를 낮춘다 (색은 그대로) */
+/* 비스듬히 보는 바닥 무늬 또렷하게 (2026-12-23): 그림을 그래픽카드에 올릴 때 비등방 거르기를 켠다 (보통·높음 8, 최고 16, 낮음 2, 점 그림은 그대로).
+   멀리 이어진 돌길·풀밭 무늬가 뭉개지지 않는다. 그래픽카드가 아주 적게 더 쓴다 */
+Object.defineProperty(THREE.Texture.prototype,'anisotropy',{configurable:true,
+  get(){if(this._an!=null&&this._an>1)return this._an;if(this.magFilter===THREE.NearestFilter||this.minFilter===THREE.LinearFilter||this.minFilter===THREE.NearestFilter||this.isDataTexture||this.isDepthTexture)return this._an||1;let g=1;try{g=gfxLv();}catch(e){}return g===0?2:g>=3?16:8;},
+  set(v){this._an=v;}});
 /* 화면 색 다듬기 (2026-11-09): 모든 재질의 맨 끝(안개 뒤, 화면 색)에서 채도와 대비를 조금 올린다.
    뒤에 따로 그리는 단계가 없어 렉이 늘지 않는다. 하늘·주민 그림처럼 직접 짠 셰이더는 ORL_GRADE를 끝에 붙인다 */
 const ORL_GRADE='\n{vec3 g_=clamp(gl_FragColor.rgb,0.,1.);float l_=dot(g_,vec3(.2126,.7152,.0722));g_=clamp(l_+(g_-l_)*1.22,0.,1.);g_+=(g_*g_*(3.-2.*g_)-g_)*.4;gl_FragColor.rgb=g_;}\n';
@@ -7040,10 +7045,16 @@ const CULL=(()=>{
     const s=o._ibs||(o._ibs=new THREE.Sphere());if(_b.isEmpty()){s.center.set(0,0,0);s.radius=0;}else{_b.getBoundingSphere(s);s.radius+=rmax+3;}
     o._ibsV=o.instanceMatrix.version;o._ibsN=n;o._ibsG=g;return s;}
   const FI=THREE.Frustum.prototype.intersectsObject;
-  THREE.Frustum.prototype.intersectsObject=function(o){
-    if(o._cull===1){if(o.instanceMatrix.version!==o._ibsV||o.count!==o._ibsN||o.geometry!==o._ibsG)ibs(o);_s.copy(o._ibs).applyMatrix4(o.matrixWorld);return this.intersectsSphere(_s);}
-    if(o._cull===2){const sk=o.skeleton,r=sk&&sk.bones[0];if(!r)return true;_s.center.setFromMatrixPosition(r.matrixWorld);_s.radius=o._skR;return this.intersectsSphere(_s);}
-    return FI.call(this,o);};
+  /* 그림자: 작은 물건(반지름 1.2m 아래)이 멀면(보통 28m·최고 40m 넘게) 그림자를 그리지 않는다. 그림자 그림은 72m 상자라 먼 작은 그림자는 거의 안 보인다.
+     한 번 그리는 동안 처음 묻는 시야가 화면 시야다(three는 화면 목록을 먼저 만들고 그림자를 그린다) */
+  C.mf=null;const RR=renderer.render;renderer.render=function(){C.mf=null;return RR.apply(this,arguments);};
+  THREE.Frustum.prototype.intersectsObject=function(o){if(C.mf===null)C.mf=this;
+    let hit;
+    if(o._cull===1){if(o.instanceMatrix.version!==o._ibsV||o.count!==o._ibsN||o.geometry!==o._ibsG)ibs(o);_s.copy(o._ibs).applyMatrix4(o.matrixWorld);hit=this.intersectsSphere(_s);}
+    else if(o._cull===2){const sk=o.skeleton,r=sk&&sk.bones[0];if(!r)return true;_s.center.setFromMatrixPosition(r.matrixWorld);_s.radius=o._skR;hit=this.intersectsSphere(_s);}
+    else{hit=FI.call(this,o);if(!hit||this===C.mf)return hit;const g=o.geometry;if(!g||!g.boundingSphere)return hit;_s.copy(g.boundingSphere).applyMatrix4(o.matrixWorld);}
+    if(hit&&this!==C.mf&&_s.radius<1.2){const D=gfxLv()>=3?40:28;if(_s.center.distanceToSquared(camera.position)>D*D)return false;}
+    return hit;};
   function look(o){if(o.frustumCulled||o._cull!==undefined)return;o._cull=0;const m=o.material;if(!m||(Array.isArray(m)?m:[m]).some(x=>x.isShaderMaterial||x.isRawShaderMaterial))return;
     if(o.isInstancedMesh){if(o.instanceMatrix.usage===THREE.DynamicDrawUsage)return;o._cull=1;ibs(o);o.frustumCulled=true;C.n++;}
     else if(o.isSkinnedMesh&&o.skeleton&&o.skeleton.bones.length){const g=o.geometry;if(!g.boundingSphere)g.computeBoundingSphere();o.matrixWorld.decompose(_v,new THREE.Quaternion(),_b.min);
@@ -26939,7 +26950,8 @@ function makeWagon(o={}){
   /* 고삐 (말 머리에서 마부석으로) */
   const reins=[];for(const sx of [-1,1])reins.push(M(B(.02,.02,2.9),0x2a1a10,sx*.45,1.85,2.25,.18,0,0,g));
   /* 같은 재질의 고정 조각들을 합친다 */
-  if(typeof mergeRigid==='function')mergeRigid(body);
+  /* 2026-12-23: 색이 달라도 꼭짓점 색으로 한 덩어리로 (예전 같은 색끼리만 → 마차 하나에 60번 넘게 그렸다). 바퀴도 바퀴마다 한 덩어리 */
+  if(typeof mergeRigidColors==='function'){mergeRigidColors(body);for(const q of wheels)mergeRigidColors(q.w);}else if(typeof mergeRigid==='function')mergeRigid(body);
   const W={g,body,wheels,horses,reins,lamp,speed:0,ph:0,dist:0,t:Math.random()*10,driver:null,
     seat:new THREE.Vector3(.42,1.63,.72),inner:new THREE.Vector3(.18,1.44,-.75),driverSeat:new THREE.Vector3(-.42,1.63,.72),
     update(dt,speed){W.t+=dt;W.speed=speed;W.dist+=speed*dt;
