@@ -6728,17 +6728,20 @@ function flattenStatic(root,keep,byShadow){const it=flattenStaticGen(root,keep,b
 function* flattenStaticGen(root,keep,byShadow){
   root.updateMatrixWorld(true);const inv=new THREE.Matrix4().copy(root.matrixWorld).invert();
   const buckets=new Map();
-  root.traverse(c=>{
-    if(c===root||!c.isMesh||c.isInstancedMesh||c.isSkinnedMesh||(keep&&keep.has(c))||Array.isArray(c.material))return;
-    for(let p=c;p&&p!==root;p=p.parent)if(!p.visible||(keep&&keep.has(p)))return;
-    if(c.children.length)return;
+  /* 조각이 수천 개인 묶음은 훑기만 0.1초 → 손으로 훑으며 6ms마다 쉬어 간다 (쉬는 동안 떨어져 나간 것은 아래에서 거른다) */
+  let tq=performance.now();const RS=[];{const S=[root];while(S.length){const o=S.pop();RS.push(o);const ch=o.children;for(let k=ch.length-1;k>=0;k--)S.push(ch[k]);}}
+  for(let ri=0;ri<RS.length;ri++){const c=RS[ri];if((ri&255)===255&&performance.now()-tq>6){yield;tq=performance.now();}
+    if(c===root||!c.isMesh||c.isInstancedMesh||c.isSkinnedMesh||(keep&&keep.has(c))||Array.isArray(c.material))continue;
+    let off=false,p=c;for(;p&&p!==root;p=p.parent)if(!p.visible||(keep&&keep.has(p))){off=true;break;}
+    if(off||p!==root||c.children.length)continue;
+    (c=>{
     const g=c.geometry;if(!g||!g.attributes.position)return;
     const m=new THREE.Matrix4().multiplyMatrices(inv,c.matrixWorld);if(m.determinant()<=0)return;
     const mt=c.material,bake=!!(_OKMAT[mt.type]&&!mt.map&&mt.color);
     const key=(bake?'B'+_sig(mt):mt.uuid)+(g.attributes.uv&&mt.map?'u':'')+'|'+c.renderOrder+(byShadow?(c.castShadow?'S':'n')+(c.receiveShadow?'R':''):'');
     if(!buckets.has(key))buckets.set(key,{bake,items:[]});buckets.get(key).items.push([c,m]);
-  });
-  for(const B of buckets.values()){const list=B.items;
+  })(c);}
+  for(const B of buckets.values()){const list=B.items.filter(q=>q[0].parent);
     if(list.length<2)continue;
     const useCol=B.bake||!!list[0][0].geometry.attributes.color,useUv=!!list[0][0].material.map;
     let n=0,t0=performance.now();const parts=[];for(const [c,m] of list){const g=(c.geometry.index?c.geometry.toNonIndexed():c.geometry.clone());g.applyMatrix4(m);if(!g.attributes.normal)g.computeVertexNormals();n+=g.attributes.position.count;
@@ -6746,13 +6749,15 @@ function* flattenStaticGen(root,keep,byShadow){
         for(let i=0;i<k;i++){a[i*3]=cc.r*(src?src.getX(i):1);a[i*3+1]=cc.g*(src?src.getY(i):1);a[i*3+2]=cc.b*(src?src.getZ(i):1);}g.setAttribute('color',new THREE.BufferAttribute(a,3));}
       parts.push(g);if(performance.now()-t0>8){yield;t0=performance.now();}}   /* 조각이 많은 묶음은 8ms마다 쉬어 간다 */
     const P=new Float32Array(n*3),N=new Float32Array(n*3),C=useCol?new Float32Array(n*3):null,U=useUv?new Float32Array(n*2):null;
-    let o=0;for(const g of parts){const k=g.attributes.position.count;P.set(g.attributes.position.array.subarray(0,k*3),o*3);N.set(g.attributes.normal.array.subarray(0,k*3),o*3);
+    let o=0;t0=performance.now();for(const g of parts){if(performance.now()-t0>8){yield;t0=performance.now();}const k=g.attributes.position.count;P.set(g.attributes.position.array.subarray(0,k*3),o*3);N.set(g.attributes.normal.array.subarray(0,k*3),o*3);
       if(C&&g.attributes.color)C.set(g.attributes.color.array.subarray(0,k*3),o*3);if(U&&g.attributes.uv)U.set(g.attributes.uv.array.subarray(0,k*2),o*2);o+=k;g.dispose();}
     const G=new THREE.BufferGeometry();G.setAttribute('position',new THREE.BufferAttribute(P,3));G.setAttribute('normal',new THREE.BufferAttribute(N,3));
     if(C)G.setAttribute('color',new THREE.BufferAttribute(C,3));if(U)G.setAttribute('uv',new THREE.BufferAttribute(U,2));G.computeBoundingSphere();
     const c0=list[0][0];let mt0=c0.material;if(B.bake){mt0=mt0.clone();mt0.color.set(0xffffff);mt0.vertexColors=true;mt0.needsUpdate=true;}
     const mm=new THREE.Mesh(G,mt0);mm.castShadow=list.some(q=>q[0].castShadow);mm.receiveShadow=list.some(q=>q[0].receiveShadow);mm.renderOrder=c0.renderOrder;
-    for(const [c] of list)if(c.parent)c.parent.remove(c);
+    /* 하나씩 remove하면 부모 children에서 매번 찾아 지워 조각 수의 제곱만큼 걸린다 → 부모마다 한 번에 걸러 낸다 */
+    {const rm=new Set(),par=new Set();for(const [c] of list)if(c.parent){rm.add(c);par.add(c.parent);}
+      for(const p of par)p.children=p.children.filter(c=>!rm.has(c));for(const c of rm){c.parent=null;c.dispatchEvent({type:'removed'});}}
     root.add(mm);yield;
   }
   // 비어 버린 하위 그룹 정리
@@ -6854,26 +6859,43 @@ const Rebase={done:new WeakSet(),watch:[],t:0,it:null,_I:new THREE.Matrix4(),_M:
     const a=P.array,n=P.count*3;for(let i=0;i<n;i+=3){const X=a[i],Y=a[i+1],Z=a[i+2];a[i]=((X+0*Y)+0*Z)+x;a[i+1]=((0*X+Y)+0*Z)+y;a[i+2]=((0*X+0*Y)+Z)+z;}P.needsUpdate=true;
     if(N){const b=N.array,m=N.count*3;for(let i=0;i<m;i+=3){const P0=b[i],Q0=b[i+1],R0=b[i+2],p=(P0+0*Q0)+0*R0,q=(0*P0+Q0)+0*R0,r=(0*P0+0*Q0)+R0,l=1/(Math.sqrt(p*p+q*q+r*r)||1);b[i]=p*l;b[i+1]=q*l;b[i+2]=r*l;}N.needsUpdate=true;}
     if(g.boundingBox!==null)g.computeBoundingBox();if(g.boundingSphere!==null)g.computeBoundingSphere();},
+  /* 큰 그물(허칠 땅을 합친 것처럼 꼭짓점 수십만 개)은 옮기는 데만 0.1초 → 새 배열에 조금씩 옮겨 써 두고 마지막에 한 번에 바꿔 낀다 (그 사이에는 예전 그대로 보인다) */
+  *shiftGen(g,x,y,z){const P=g.attributes.position,N=g.attributes.normal;
+    if(P.count<20000||P.isInterleavedBufferAttribute||P.itemSize!==3||g.attributes.tangent||(N&&(N.isInterleavedBufferAttribute||N.itemSize!==3))){this.shift(g,x,y,z);return;}
+    let t0=performance.now();const s=P.array,a=new Float32Array(s.length),n=P.count*3;
+    for(let i=0;i<n;i+=3){const X=s[i],Y=s[i+1],Z=s[i+2];a[i]=((X+0*Y)+0*Z)+x;a[i+1]=((0*X+Y)+0*Z)+y;a[i+2]=((0*X+0*Y)+Z)+z;if((i&16383)===0&&performance.now()-t0>3){yield;t0=performance.now();}}
+    let b=null;if(N){const q=N.array,m=N.count*3;b=new Float32Array(q.length);for(let i=0;i<m;i+=3){const P0=q[i],Q0=q[i+1],R0=q[i+2],p=(P0+0*Q0)+0*R0,qq=(0*P0+Q0)+0*R0,r=(0*P0+0*Q0)+R0,l=1/(Math.sqrt(p*p+qq*qq+r*r)||1);b[i]=p*l;b[i+1]=qq*l;b[i+2]=r*l;if((i&16383)===0&&performance.now()-t0>3){yield;t0=performance.now();}}}
+    if(P.array!==s||(N&&b&&N.array.length!==b.length)){this.shift(g,x,y,z);return;}   /* 쉬는 사이 누가 배열을 바꿨으면 그냥 한 번에 */
+    P.array=a;P.needsUpdate=true;if(N&&b){N.array=b;N.needsUpdate=true;}
+    const d=new THREE.Vector3(x,y,z);if(g.boundingBox)g.boundingBox.translate(d);if(g.boundingSphere)g.boundingSphere.center.add(d);},
   run(){const it=this.gen();while(!it.next().done);},
   /* 첫 로딩: 조금씩 옮기며 쉬어 간다 (한 번에 하면 0.5초 넘게 홈 화면이 멈췄다) */
   async runA(){const it=this.gen();while(!it.next().done)await BOOT.z();},
   *gen(){
     /* 2026-12-23: 한 번에 세상 전체를 두 번 훑고 행렬을 다시 계산하느라 걸음 하나가 0.1초 넘게 걸렸다 → 훑기·세기·계산 사이에도 쉬어 간다 */
-    const L=[];scene.traverse(o=>{L.push(o);});yield;
-    const use=new Map();for(let i=0;i<L.length;i++){const o=L[i];if(o.isMesh&&o.geometry)use.set(o.geometry,(use.get(o.geometry)||0)+1);if((i&8191)===8191)yield;}
-    scene.updateMatrixWorld();yield;const c=new THREE.Vector3(),I=this._I,M=this._M;
+    /* 걸음 하나가 3ms를 넘지 않게: 훑기도 손으로 (scene.traverse는 중간에 못 멈춘다), 세상 전체 행렬 다시 계산 대신 옮길 것만 그 자리에서 */
+    let t0=performance.now();const late=()=>{if(performance.now()-t0<3)return false;return true;};
+    const L=[],S=[scene];while(S.length){const o=S.pop();L.push(o);const ch=o.children;for(let k=ch.length-1;k>=0;k--)S.push(ch[k]);if((L.length&1023)===0&&late()){yield;t0=performance.now();}}
+    yield;t0=performance.now();
+    const use=new Map();for(let i=0;i<L.length;i++){const o=L[i];if(o.isMesh&&o.geometry)use.set(o.geometry,(use.get(o.geometry)||0)+1);if((i&4095)===4095&&late()){yield;t0=performance.now();}}
+    yield;t0=performance.now();const c=new THREE.Vector3(),I=this._I,M=this._M;
     const step=o=>{
-      if(!o.isMesh||o.isSkinnedMesh||this.done.has(o))return;this.done.add(o);
-      const g=o.geometry,P=g&&g.attributes&&g.attributes.position;if(!P||P.usage!==THREE.StaticDrawUsage||(g.morphAttributes&&g.morphAttributes.position)||!o.matrixWorld.equals(I))return;
+      if(!o.isMesh||o.isSkinnedMesh||!o.parent||this.done.has(o))return;this.done.add(o);
+      const g=o.geometry,P=g&&g.attributes&&g.attributes.position;if(!P||P.usage!==THREE.StaticDrawUsage||(g.morphAttributes&&g.morphAttributes.position)||!o.parent)return;o.updateWorldMatrix(true,false);if(!o.matrixWorld.equals(I))return;
       if(o.isInstancedMesh){const im=o.instanceMatrix;if(!o.count||im.usage!==THREE.StaticDrawUsage)return;c.set(0,0,0);
         for(let i=0;i<o.count;i++){o.getMatrixAt(i,M);c.x+=M.elements[12];c.y+=M.elements[13];c.z+=M.elements[14];}c.divideScalar(o.count);
         if(Math.hypot(c.x,c.z)<300)return;c.set(Math.round(c.x),Math.round(c.y),Math.round(c.z));
         for(let i=0;i<o.count;i++){o.getMatrixAt(i,M);M.elements[12]-=c.x;M.elements[13]-=c.y;M.elements[14]-=c.z;o.setMatrixAt(i,M);}im.needsUpdate=true;
         this.watch.push({o,a:im,v:im.version,c:c.clone()});}
       else{if(use.get(g)!==1)return;if(!g.boundingBox)g.computeBoundingBox();g.boundingBox.getCenter(c);if(Math.hypot(c.x,c.z)<300)return;c.set(Math.round(c.x),Math.round(c.y),Math.round(c.z));
+        if(P.count>=20000)return [g,c.clone()];   /* 큰 것은 아래에서 나눠 옮긴다 */
         this.shift(g,-c.x,-c.y,-c.z);g.computeBoundingSphere();this.watch.push({o,a:P,v:P.version,c:c.clone()});}
       o.position.copy(c);o.updateMatrix();o.updateMatrixWorld(true);};
-    for(let i=0;i<L.length;i++){step(L[i]);if((i&63)===63)yield;}
+    for(let i=0;i<L.length;i++){const big=step(L[i]);
+      if(big){const o=L[i],[g,cc]=big,P=g.attributes.position;yield* this.shiftGen(g,-cc.x,-cc.y,-cc.z);
+        if(o.geometry!==g){t0=performance.now();continue;}   /* 쉬는 사이 그물을 갈아 끼웠으면 그대로 둔다 (떼어졌어도 꼭짓점은 이미 옮겼으니 자리는 맞춘다) */
+        if(g.boundingSphere===null)g.computeBoundingSphere();this.watch.push({o,a:g.attributes.position,v:g.attributes.position.version,c:cc});
+        o.position.copy(cc);o.updateMatrix();o.updateMatrixWorld(true);t0=performance.now();continue;}if(((i&15)===15||L[i].isMesh)&&late()){yield;t0=performance.now();}}
   },
   /* 나중에 생긴 메시도 챙기고, 옮긴 뒤 누가 꼭짓점을 세상 좌표로 다시 쓰면(움직이는 것) 되돌린다 */
   tick(dt){const busy=HCHL.st&&!HCHL.done||FARB.st&&!FARB.done;   /* 허칠을 짓는 중에는 옮기지 않는다 (짓는 코드가 아직 꼭짓점을 고치고 있다) */
@@ -6967,7 +6989,7 @@ const POST=(()=>{
       c+=(texture2D(tC,vUv+uPx*vec2(-1.,1.)).rgb+texture2D(tC,vUv+uPx*vec2(1.,1.)).rgb+texture2D(tC,vUv+uPx*vec2(-1.,-1.)).rgb+texture2D(tC,vUv+uPx*vec2(1.,-1.)).rgb)*2.;
       gl_FragColor=vec4(c/12.+texture2D(tB,vUv).rgb*uK,1.);}`,{tC:U(null),tB:U(null),uPx:U(new THREE.Vector2()),uK:U(1)});
   /* ③ 마무리: FXAA → 구석 그늘 곱하기 → 빛 번짐 더하기 → 가장자리 어둡게 → 잡음 */
-  const mOut=M(`varying vec2 vUv;uniform sampler2D tC,tA,tB;uniform vec2 uPx;uniform float uAO,uBl,uVg,uDbg,uSh,uRay;uniform sampler2D tR;uniform vec3 uRayC;
+  const mOut=M(`varying vec2 vUv;uniform sampler2D tC,tA,tB;uniform vec2 uPx;uniform float uAO,uBl,uVg,uDbg,uSh,uRay,uCl,uHz;uniform sampler2D tR,tL;uniform vec3 uRayC,uSunV;${VP}
     float lu(vec3 c){return dot(c,vec3(.299,.587,.114));}
     vec3 T(vec2 uv){return texture2D(tC,uv).rgb;}
     vec3 fxaa(vec2 uv){vec3 cM=T(uv),cNW=T(uv+uPx*vec2(-1.,-1.)),cNE=T(uv+uPx*vec2(1.,-1.)),cSW=T(uv+uPx*vec2(-1.,1.)),cSE=T(uv+uPx*vec2(1.,1.));
@@ -6981,6 +7003,11 @@ const POST=(()=>{
       return (lB<lMin||lB>lMax)?A:B;}
     float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
     void main(){vec3 c=fxaa(vUv);
+      /* 또렷한 입체감: 크게 흐린 그림보다 밝은 곳은 조금 더 밝게, 어두운 곳은 조금 더 어둡게 (넓은 면의 굴곡이 살아난다) */
+      {float lo=lu(texture2D(tL,vUv).rgb);c*=1.+clamp((lu(c)-lo)/(lo+.06),-.35,.35)*uCl;}
+      /* 먼 공기 속 햇빛: 해 쪽을 바라볼 때 먼 곳이 따뜻하게 빛난다 */
+      if(uHz>.001){float d=texture2D(tD,vUv).x;if(d<.99999){vec3 P=vpos(vUv);float z=-P.z,cs=max(dot(normalize(P),uSunV),0.);
+        c+=uRayC*(pow(cs,8.)*.32+cs*cs*.07)*smoothstep(15.,130.,z)*uHz*(1.-c*.5);}}
       float a=texture2D(tA,vUv).r;c*=mix(1.,a,uAO);
       vec3 b=texture2D(tB,vUv).rgb/3.4;c+=b*uBl*(1.-c*.6);
       if(uDbg>.5)c=vec3(a);
@@ -6988,7 +7015,7 @@ const POST=(()=>{
       {float l=dot(c,vec3(.2126,.7152,.0722));c*=mix(vec3(.982,.993,1.025),vec3(1.015,1.,.978),smoothstep(.15,.75,l));}
       vec2 q=vUv-.5;c*=1.-dot(q,q)*uVg;
       c+=(ign(gl_FragCoord.xy)-.5)/255.;
-      gl_FragColor=vec4(c,1.);}`,{tC:U(null),tA:U(null),tB:U(null),uPx:U(new THREE.Vector2()),uAO:U(1),uBl:U(.42),uVg:U(.38),uDbg:U(0),uSh:U(1),uRay:U(0),tR:U(null),uRayC:U(new THREE.Color(1,.88,.68))});
+      gl_FragColor=vec4(c,1.);}`,{tC:U(null),tA:U(null),tB:U(null),uPx:U(new THREE.Vector2()),uAO:U(1),uBl:U(.42),uVg:U(.38),uDbg:U(0),uSh:U(1),uRay:U(0),tR:U(null),uRayC:U(new THREE.Color(1,.88,.68)),uCl:U(.22),tL:U(null),uHz:U(0),uSunV:U(new THREE.Vector3()),tD:U(null),uIP:U(new THREE.Matrix4())});
   /* 햇살 줄기: 하늘(깊이 끝)에서 밝은 부분을 1/4 크기로 걸러, 해 쪽으로 늘여 흐린다. 건물·나무 사이로 빛줄기가 새어 나온다 */
   const mRM=M(`varying vec2 vUv;uniform sampler2D tC,tD;uniform vec2 uSun;uniform float uAsp;
     void main(){float d=texture2D(tD,vUv).x;vec3 c=texture2D(tC,vUv).rgb;float l=dot(c,vec3(.33));vec2 q=(vUv-uSun)*vec2(uAsp,1.);
@@ -7001,10 +7028,10 @@ const POST=(()=>{
   const mk=(w,h,o)=>new THREE.WebGLRenderTarget(Math.max(1,w|0),Math.max(1,h|0),Object.assign({minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:false,stencilBuffer:false},o||{}));
   const _v=new THREE.Vector2(),_sd=new THREE.Vector3(),_cd=new THREE.Vector3(),_sp=new THREE.Vector3();let white=null;
   function size(){renderer.getDrawingBufferSize(_v);const W=_v.x|0,H=_v.y|0;if(W===S.W&&H===S.H&&S.rt)return;S.W=W;S.H=H;
-    for(const r of [S.rt,S.a1,S.a2,S.g1,S.g2,...S.bl,...S.bu])if(r)r.dispose();
+    for(const r of [S.rt,S.a1,S.a2,S.g1,S.g2,S.c0,S.c1,S.c2,...S.bl,...S.bu])if(r)r.dispose();
     const dt=new THREE.DepthTexture(W,H);dt.type=renderer.capabilities.isWebGL2?THREE.FloatType:THREE.UnsignedShortType;dt.minFilter=dt.magFilter=THREE.NearestFilter;
     S.rt=mk(W,H,{depthBuffer:true,depthTexture:dt});S.rt.texture.encoding=renderer.outputEncoding;
-    S.a1=mk(W/2,H/2);S.a2=mk(W/2,H/2);S.g1=mk(W/4,H/4);S.g2=mk(W/4,H/4);S.bl=[];S.bu=[];for(let i=1;i<=5;i++){S.bl.push(mk(W/2**i,H/2**i));S.bu.push(mk(W/2**i,H/2**i));}}
+    S.a1=mk(W/2,H/2);S.a2=mk(W/2,H/2);S.g1=mk(W/4,H/4);S.g2=mk(W/4,H/4);S.c0=mk(W/4,H/4);S.c1=mk(W/8,H/8);S.c2=mk(W/8,H/8);S.bl=[];S.bu=[];for(let i=1;i<=5;i++){S.bl.push(mk(W/2**i,H/2**i));S.bu.push(mk(W/2**i,H/2**i));}}
   /* 처음 한 번: 이 기기가 깊이 그림을 쓸 수 있는지 */
   function check(){if(S.ok!==null)return S.ok;try{const gl=renderer.getContext();S.ok=!!(renderer.capabilities.isWebGL2||renderer.extensions.get('WEBGL_depth_texture'));
       if(S.ok){size();renderer.setRenderTarget(S.rt);const st=gl.checkFramebufferStatus(gl.FRAMEBUFFER);renderer.setRenderTarget(null);if(st!==gl.FRAMEBUFFER_COMPLETE)S.ok=false;}}catch(e){S.ok=false;}return S.ok;}
@@ -7029,6 +7056,13 @@ const POST=(()=>{
           mRB.uniforms.tM.value=S.g1.texture;mRB.uniforms.uSun.value.set(sx,sy);mRB.uniforms.uLen.value=.7;pass(mRB,S.g2);
           mRB.uniforms.tM.value=S.g2.texture;mRB.uniforms.uLen.value=.25;pass(mRB,S.g1);}}}
     mOut.uniforms.uRay.value=ray*.45;mOut.uniforms.tR.value=S.g1.texture;
+    /* 크게 흐린 그림 (1/8): 입체감용 */
+    mDown.uniforms.tC.value=S.rt.texture;mDown.uniforms.uPx.value.set(1.5/W,1.5/H);pass(mDown,S.c0);
+    mDown.uniforms.tC.value=S.c0.texture;mDown.uniforms.uPx.value.set(1/S.c0.width,1/S.c0.height);pass(mDown,S.c1);
+    mDown.uniforms.tC.value=S.c1.texture;mDown.uniforms.uPx.value.set(1/S.c1.width,1/S.c1.height);pass(mDown,S.c2);
+    mOut.uniforms.tL.value=S.c2.texture;mOut.uniforms.uCl.value=S.aoOff||S.v1?0:.3;
+    {let hz=0;if(useAO&&!S.v1&&sun.intensity>.5){hz=Math.min(1,(sun.intensity-.5)*2.5);_sd.copy(sun.position).sub(sun.target.position).normalize().transformDirection(camera.matrixWorldInverse);mOut.uniforms.uSunV.value.copy(_sd);}
+      mOut.uniforms.uHz.value=hz;mOut.uniforms.tD.value=S.rt.depthTexture;mOut.uniforms.uIP.value.copy(ip);}
     mOut.uniforms.tC.value=S.rt.texture;mOut.uniforms.tA.value=useAO?S.a1.texture:(white||(white=(()=>{const t=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1);t.needsUpdate=true;return t;})()));
     mOut.uniforms.tB.value=S.bu[0].texture;mOut.uniforms.uPx.value.set(1/W,1/H);
     const night=typeof hemi!=='undefined'?hemi.intensity<.4:false;mOut.uniforms.uBl.value=night?.9:.5;mOut.uniforms.uDbg.value=S.dbg?1:0;
