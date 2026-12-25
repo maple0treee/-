@@ -1,12 +1,13 @@
 # 윈도우 설치 파일을 만들고, 실제로 설치해 켜서 본 서버에 연결되는지 확인한다
-# 만든 파일은 실행 결과의 Artifacts 에서 받는다 (공개 배포는 하지 않는다)
+# 확인이 끝난 파일은 Releases 에 초안(저장소 주인만 보임)으로 올린다. 공개하려면 초안에서 Publish 를 누른다
+# 이미 공개한 버전은 건드리지 않는다. 새로 내려면 desktop/package.json 의 version 을 올린다
 name: desktop
 on:
   push:
     paths: ['desktop/**', '.github/workflows/desktop.yml']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   windows:
     runs-on: windows-latest
@@ -46,3 +47,15 @@ jobs:
           name: shots
           path: desktop/shots
           if-no-files-found: ignore
+      - name: 초안 릴리스에 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = "desktop-v$v"
+          $files = @((Get-Item dist/Orlando-Setup-*.exe).FullName, (Get-Item shots/game.png).FullName)
+          $old = gh release list --limit 100 --json tagName,isDraft | ConvertFrom-Json | Where-Object tagName -eq $tag
+          if ($old -and -not $old.isDraft) { Write-Host "$tag 는 이미 공개됨"; exit 0 }
+          if ($old) { gh release upload $tag @files --clobber }
+          else { gh release create $tag @files --draft --target $env:GITHUB_SHA --title "오를란도 PC 설치판 $v" --notes "윈도우 10·11 (64비트)용 설치 파일입니다." }
+          exit $LASTEXITCODE
