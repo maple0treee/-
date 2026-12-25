@@ -1,0 +1,48 @@
+# 윈도우 설치 파일을 만들고, 실제로 설치해 켜서 본 서버에 연결되는지 확인한다
+# 만든 파일은 실행 결과의 Artifacts 에서 받는다 (공개 배포는 하지 않는다)
+name: desktop
+on:
+  push:
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orlando-setup
+          path: desktop/dist/Orlando-Setup-*.exe
+          if-no-files-found: error
+      - name: 설치하고 켜 보기
+        run: |
+          $setup = Get-Item dist/Orlando-Setup-*.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter Orlando.exe | Select-Object -First 1
+          if (-not $exe) { throw '설치된 Orlando.exe 를 찾지 못함' }
+          Write-Host "설치된 곳: $($exe.FullName)"
+          $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) '오를란도.lnk'
+          if (-not (Test-Path $lnk)) { throw '바탕 화면 바로 가기가 없음' }
+          node test/smoke.js $exe.FullName shots
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: desktop/shots
+          if-no-files-found: ignore
